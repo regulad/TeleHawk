@@ -1,0 +1,230 @@
+using System.IO;
+using System.Net;
+using System.Threading.Tasks;
+using Vortice.MediaFoundation;
+
+namespace TeleHawk.Server;
+
+/// <summary>
+/// Serves the web client and its WebSocket on the loopback addresses only. Reaching it from another
+/// device takes a proxy on this machine, such as <c>tailscale serve</c>.
+/// </summary>
+/// <remarks>
+/// <see cref="HttpListener"/> with IP-literal prefixes, because it needs no elevation there and
+/// accepts whatever Host header a proxy passes on, which a <c>localhost</c> prefix rejects. IPv4 and
+/// IPv6 take a listener each: one listener can't hold both literals on one port.
+/// </remarks>
+/// <param name="port">The loopback port to listen on.</param>
+/// <param name="assets">The web client's files by name, or null for a name it doesn't have.</param>
+public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisposable
+{
+    private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(1);
+
+    private readonly List<HttpListener> _listeners = [];
+    private readonly InputLatch _input = new();
+    private readonly object _gate = new();
+    private volatile ClientSession? _client;
+    private bool _started;
+
+    public int Port { get; } = port;
+
+    public ServerStats Stats { get; } = new();
+
+    public bool HasClient => _client is not null;
+
+    /// <exception cref="HttpListenerException">The port is taken.</exception>
+    public void Start()
+    {
+        // Media Foundation, for the encoders. Its calls are counted, so Dispose undoes only its own.
+        MediaFactory.MFStartup(true).CheckError();
+        _started = true;
+
+        // IPv6 first. A machine with IPv6 turned off still gets the IPv4 listener.
+        try
+        {
+            Listen("[::1]");
+        }
+        catch (HttpListenerException) when (!System.Net.Sockets.Socket.OSSupportsIPv6)
+        {
+        }
+
+        Listen("127.0.0.1");
+    }
+
+    /// <summary>The input for the next frame.</summary>
+    public InputState TakeInput() => _input.Take();
+
+    public void PublishFrame(int[] pixels, int width, int height, DsScreenSettings screens) =>
+        _client?.OfferFrame(pixels, width, height, screens);
+
+    /// <param name="samples">Interleaved stereo samples.</param>
+    /// <param name="count">The number of samples per channel.</param>
+    public void PublishAudio(short[] samples, int count) => _client?.OfferAudio(samples, count);
+
+    public void Dispose()
+    {
+        // The client's socket goes first, while its listener still runs: cancelling its I/O after the
+        // listener has closed never returns. The wait is bounded, so that closing the tool's window
+        // can't hang BizHawk.
+        if (_client is { } client)
+        {
+            client.Abort();
+            client.Completion.Wait(ShutdownTimeout);
+        }
+
+        foreach (var listener in _listeners)
+        {
+            listener.Close();
+        }
+
+        _listeners.Clear();
+        _client = null;
+        _input.Release();
+        if (_started)
+        {
+            _started = false;
+            MediaFactory.MFShutdown();
+        }
+    }
+
+    private void Listen(string address)
+    {
+        var listener = new HttpListener();
+        listener.Prefixes.Add($"http://{address}:{Port}/");
+        try
+        {
+            listener.Start();
+        }
+        catch
+        {
+            listener.Close();
+            throw;
+        }
+
+        _listeners.Add(listener);
+        _ = Task.Run(() => AcceptAsync(listener));
+    }
+
+    private async Task AcceptAsync(HttpListener listener)
+    {
+        while (listener.IsListening)
+        {
+            HttpListenerContext context;
+            try
+            {
+                context = await listener.GetContextAsync().ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or InvalidOperationException)
+            {
+                return;
+            }
+
+            _ = Task.Run(() => HandleAsync(context));
+        }
+    }
+
+    private async Task HandleAsync(HttpListenerContext context)
+    {
+        try
+        {
+            var request = context.Request;
+            if (!AccessRules.HostAllowed(request.UserHostName))
+            {
+                Refuse(context.Response, HttpStatusCode.Forbidden);
+            }
+            else if (!request.IsWebSocketRequest)
+            {
+                ServeAsset(context);
+            }
+            else if (!AccessRules.OriginAllowed(request.Headers["Origin"], request.UserHostName))
+            {
+                Refuse(context.Response, HttpStatusCode.Forbidden);
+            }
+            else
+            {
+                var accepted = await context.AcceptWebSocketAsync(null).ConfigureAwait(false);
+                await ServeClientAsync(new ClientSession(accepted.WebSocket, Stats, OnInput)).ConfigureAwait(false);
+            }
+        }
+        catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or IOException)
+        {
+            // The requester hung up.
+        }
+    }
+
+    private async Task ServeClientAsync(ClientSession session)
+    {
+        lock (_gate)
+        {
+            _client?.Replace();
+            _input.Release();
+            _client = session;
+        }
+
+        try
+        {
+            await session.RunAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                if (_client == session)
+                {
+                    _client = null;
+                    _input.Release();
+                }
+            }
+        }
+    }
+
+    private void OnInput(ClientSession from, InputState state)
+    {
+        lock (_gate)
+        {
+            if (_client == from)
+            {
+                _input.Update(state);
+            }
+        }
+    }
+
+    private void ServeAsset(HttpListenerContext context)
+    {
+        var response = context.Response;
+        var path = context.Request.Url.AbsolutePath;
+        var name = path == "/" ? "index.html" : path.Substring(1);
+        if (context.Request.HttpMethod != "GET" || name.IndexOfAny(['/', '\\']) >= 0 || assets(name) is not { } body)
+        {
+            Refuse(response, HttpStatusCode.NotFound);
+            return;
+        }
+
+        response.ContentType = ContentTypeOf(name);
+        response.Headers["Cache-Control"] = "no-store";
+        response.Headers["X-Content-Type-Options"] = "nosniff";
+        response.Headers["Referrer-Policy"] = "no-referrer";
+        response.Headers["Content-Security-Policy"] =
+            "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        response.ContentLength64 = body.Length;
+        response.OutputStream.Write(body, 0, body.Length);
+        response.Close();
+    }
+
+    private static void Refuse(HttpListenerResponse response, HttpStatusCode status)
+    {
+        response.StatusCode = (int)status;
+        response.Close();
+    }
+
+    private static string ContentTypeOf(string name) => Path.GetExtension(name) switch
+    {
+        ".html" => "text/html; charset=utf-8",
+        ".js" => "text/javascript; charset=utf-8",
+        ".css" => "text/css; charset=utf-8",
+        ".webmanifest" => "application/manifest+json",
+        ".woff2" => "font/woff2",
+        ".txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    };
+}

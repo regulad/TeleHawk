@@ -1,0 +1,13 @@
+# Repository configuration, managed by the Settings app
+# (https://github.com/repository-settings/app). The shared defaults come from
+# regulad/.github; this file sets only what is this repository's own.
+#
+# Changing `name` renames the repository, and changing `default_branch` renames
+# the default branch. Both are applied silently and at once.
+_extends: .github
+
+repository:
+  name: TeleHawk
+  description: Play a BizHawk Nintendo DS game from your phone's browser.
+  topics: bizhawk, nintendo-ds, webcodecs, tailscale, external-tool
+  default_branch: main

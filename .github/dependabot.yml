@@ -1,0 +1,48 @@
+# Dependabot keeps every pinned version current: the NuGet and npm packages,
+# GitHub Actions, and the pre-commit hooks. The cooldown holds each release back
+# until it is two weeks old; security updates skip it.
+version: 2
+
+updates:
+  - package-ecosystem: nuget
+    directories: ["/src/*", "/tests/*"]
+    schedule: &weekly
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: America/New_York
+    cooldown:
+      default-days: 14
+    ignore:
+      # The version BizHawk ships: it changes with BizHawk, not on its own.
+      - dependency-name: Vortice.MediaFoundation
+    groups:
+      nuget:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /src/web
+    schedule: *weekly
+    cooldown:
+      default-days: 14
+    groups:
+      npm:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: *weekly
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule: *weekly
+    cooldown:
+      default-days: 14
+    groups:
+      pre-commit:
+        update-types: [minor, patch]

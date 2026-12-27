@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="app.css" />
+    <title>TeleHawk</title>
+  </head>
+  <body>
+    <main>
+      <div id="screens">
+        <canvas id="top" width="256" height="192" aria-label="Top screen"></canvas>
+        <canvas id="bottom" width="256" height="192" aria-label="Touch screen"></canvas>
+        <p id="notice" role="status" hidden></p>
+      </div>
+
+      <div id="left" class="pad">
+        <button type="button" class="shoulder" data-button="L">L</button>
+        <div id="dpad" data-dpad role="group" aria-label="Directional pad">
+          <span data-button="Up">&#9650;</span>
+          <span data-button="Left">&#9664;</span>
+          <span data-button="Right">&#9654;</span>
+          <span data-button="Down">&#9660;</span>
+        </div>
+        <button type="button" class="small" data-button="Select">Select</button>
+      </div>
+
+      <div id="right" class="pad">
+        <button type="button" class="shoulder" data-button="R">R</button>
+        <div id="face" role="group" aria-label="Face buttons">
+          <button type="button" data-button="X">X</button>
+          <button type="button" data-button="Y">Y</button>
+          <button type="button" data-button="A">A</button>
+          <button type="button" data-button="B">B</button>
+        </div>
+        <button type="button" class="small" data-button="Start">Start</button>
+      </div>
+    </main>
+
+    <div id="overlay">
+      <button type="button" id="play" disabled>Connecting&#8230;</button>
+      <p id="status" role="status"></p>
+    </div>
+
+    <noscript>TeleHawk needs JavaScript.</noscript>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

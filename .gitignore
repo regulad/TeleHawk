@@ -1,0 +1,20 @@
+# .NET
+[Bb]in/
+[Oo]bj/
+TestResults/
+.vs/
+*.user
+
+# The web client, and its tests' output
+node_modules/
+dist/
+test-results/
+playwright-report/
+
+# Fetched and local tool state
+.idea/
+.claude/settings.local.json
+
+# Editor settings, except the project's LanguageTool and Codebook words
+.vscode/*
+!.vscode/ltex.dictionary.en-US.txt

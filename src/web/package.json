@@ -1,0 +1,26 @@
+{
+  "name": "telehawk-web",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "packageManager": "pnpm@11.22.0",
+  "browserslist": [
+    "baseline widely available"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.worklet.json && node build.mjs",
+    "test": "tsc -p tsconfig.e2e.json && playwright test"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.0",
+    "modern-normalize": "^3.0.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/audioworklet": "^0.0.103",
+    "@types/node": "^26.0.0",
+    "browserslist-to-esbuild": "^2.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Runs the server with a synthetic picture and tone, without BizHawk, for work on the web client and
+    for its browser tests. It compiles the server's sources themselves, so it can't drift from the tool.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/TeleHawk/Server/*.cs" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
+    <!-- The version BizHawk 2.11.1 ships, which the tool is compiled against. -->
+    <PackageReference Include="Vortice.MediaFoundation" Version="2.4.2" />
+  </ItemGroup>
+
+</Project>

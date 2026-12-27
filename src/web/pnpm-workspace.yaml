@@ -1,0 +1,3 @@
+# esbuild's install script puts this platform's compiled binary in place, which the build needs.
+allowBuilds:
+  esbuild: true

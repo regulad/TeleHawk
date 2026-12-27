@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    A BizHawk external tool is one .NET Framework DLL in EmuHawk's ExternalTools folder. BizHawk
+    loads every DLL in that folder's top level as a tool, so everything, the web client included,
+    goes into this one.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <BizHawkDir Condition="'$(BizHawkDir)' == ''">$(BIZHAWK_HOME)</BizHawkDir>
+    <WebDir>$(MSBuildThisFileDirectory)../web/</WebDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Windows.Forms" />
+    <!-- BizHawk's own assemblies, which are there at run time: compiled against, never copied. -->
+    <Reference Include="EmuHawk" HintPath="$(BizHawkDir)/EmuHawk.exe" Private="false" />
+    <Reference Include="BizHawk.Client.Common" HintPath="$(BizHawkDir)/dll/BizHawk.Client.Common.dll" Private="false" />
+    <Reference Include="BizHawk.Common" HintPath="$(BizHawkDir)/dll/BizHawk.Common.dll" Private="false" />
+    <Reference Include="BizHawk.Emulation.Common" HintPath="$(BizHawkDir)/dll/BizHawk.Emulation.Common.dll" Private="false" />
+    <Reference Include="BizHawk.Emulation.Cores" HintPath="$(BizHawkDir)/dll/BizHawk.Emulation.Cores.dll" Private="false" />
+    <Reference Include="BizHawk.WinForms.Controls" HintPath="$(BizHawkDir)/dll/BizHawk.WinForms.Controls.dll" Private="false" />
+    <!-- The Media Foundation binding BizHawk ships, for the H.264 encoder. -->
+    <Reference Include="Vortice.MediaFoundation" HintPath="$(BizHawkDir)/dll/Vortice.MediaFoundation.dll" Private="false" />
+    <Reference Include="SharpGen.Runtime" HintPath="$(BizHawkDir)/dll/SharpGen.Runtime.dll" Private="false" />
+    <Reference Include="SharpGen.Runtime.COM" HintPath="$(BizHawkDir)/dll/SharpGen.Runtime.COM.dll" Private="false" />
+  </ItemGroup>
+
+  <Target Name="RequireBizHawk" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(BizHawkDir)/EmuHawk.exe')"
+           Text="Set the BIZHAWK_HOME environment variable, or pass -p:BizHawkDir=..., to the folder that holds BizHawk's EmuHawk.exe." />
+  </Target>
+
+  <Target Name="BuildWebClient" BeforeTargets="AssignTargetPaths">
+    <Exec Command="pnpm install --frozen-lockfile" WorkingDirectory="$(WebDir)" />
+    <Exec Command="pnpm run build" WorkingDirectory="$(WebDir)" />
+    <ItemGroup>
+      <WebAsset Include="$(WebDir)dist/*" />
+      <EmbeddedResource Include="@(WebAsset)">
+        <LogicalName>web/%(WebAsset.Filename)%(WebAsset.Extension)</LogicalName>
+      </EmbeddedResource>
+    </ItemGroup>
+  </Target>
+
+</Project>
