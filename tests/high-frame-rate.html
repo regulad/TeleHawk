@@ -1,0 +1,395 @@
+<!doctype html>
+<!-- What an iPhone really presents above 60 frames a second, one way of drawing at a time. It is a
+     page of its own: serve it over HTTPS and open it on the phone. See "How to read this" in it.
+     Written by a Claude Code subagent; the scroll booster follows
+     https://rida.dev/blog/bypassing-ios-safari-60-fps-limit -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Frame rate test</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: calc(8px + env(safe-area-inset-top)) 12px 24px; background: #111; color: #eee; font: 14px/1.4 system-ui, sans-serif; }
+  #stage { width: 100%; max-width: 640px; aspect-ratio: 2 / 1; background: #000; }
+  #stage canvas, #stage video { width: 100%; height: 100%; display: block; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; align-items: center; }
+  button, select { font: inherit; padding: 8px 10px; border-radius: 6px; border: 1px solid #555; background: #222; color: #eee; }
+  button[aria-pressed="true"] { background: #2563eb; }
+  pre { white-space: pre-wrap; font-size: 13px; }
+  /* 300 px in 0.4 s is 750 px/s. WebKit asks Core Animation for 80-120 Hz for accelerated animations. */
+  #booster { position: fixed; left: 8px; bottom: 6px; width: 6px; height: 6px; background: #888; display: none; animation: boost 0.4s linear infinite alternate; }
+  @keyframes boost { from { transform: translateX(0); } to { transform: translateX(300px); } }
+  /* A nearly invisible box that keeps smooth-scrolling itself, after https://rida.dev/blog/bypassing-ios-safari-60-fps-limit */
+  #scroller { position: fixed; right: 4px; bottom: 4px; width: 40px; height: 40px; overflow: auto; opacity: 0.02; display: none; }
+  #scroller > div { height: 2000px; background: linear-gradient(#000, #fff); }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div class="row" id="paths"></div>
+<div class="row">
+  <label>Draw at <select id="rate"><option>120</option><option>60</option></select> per second</label>
+  <label><input type="checkbox" id="boost"> CSS booster</label>
+  <label><input type="checkbox" id="scroll"> scroll booster</label>
+  <label><input type="checkbox" id="eye"> eye check (alternating colors)</label>
+</div>
+<div id="scroller"><div></div></div>
+<pre id="out">Pick a path.</pre>
+<details>
+  <summary>How to read this</summary>
+  <p><b>"draws/s" and "rAF/s" are callback rates. They do not show what reaches the screen.</b></p>
+  <p><b>Camera (decisive):</b> film the box with another phone in slow motion at 240 fps and step through it frame by frame.
+  120 Hz shown: the lit cell moves one place about every 2 camera frames. 60 Hz shown: it jumps two places about every 4 camera frames.</p>
+  <p><b>Eye check (rough):</b> with the eye check on, two squares swap colors on every draw. At 120 presented they blend to nearly the same dull color.
+  At 60 presented they look clearly different (one purple, one green), perhaps swapping now and then.</p>
+  <p>Compare each path with the boosters off, then the CSS booster, then both. Turn Low Power Mode off, and Settings &gt; Accessibility &gt; Motion &gt; Limit Frame Rate off.
+  Leave the Safari flag at its default: rAF/s near 60 confirms it. Run it in a Safari tab and again from the Home Screen.</p>
+  <p>For F and G, presentedFrames/s is the media engine's own count: check it against the camera too.
+  Expect A to show 60 at most; if it shows 120, the flag is off and the other results prove nothing.</p>
+</details>
+<div id="booster"></div>
+
+<script>
+'use strict';
+const W = 640, H = 320, CODEC = 'avc1.42E028';
+
+// The functions from here to mux() are also copied into the worker.
+function paint(ctx, n, eye) {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 96px monospace';
+  ctx.fillText(String(n % 1000).padStart(3, '0'), 24, 110);
+  for (let i = 0; i < 12; i++) {
+    ctx.fillStyle = i === n % 12 ? '#fff' : '#333';
+    ctx.fillRect(16 + i * 51, 150, 45, 150);
+  }
+  if (eye) {
+    ctx.fillStyle = n & 1 ? '#c040c0' : '#30a030';
+    ctx.fillRect(360, 16, 120, 120);
+    ctx.fillStyle = n & 1 ? '#30a030' : '#c040c0';
+    ctx.fillRect(500, 16, 120, 120);
+  }
+}
+
+function paintGL(gl, n, eye) {
+  const rect = (x, y, w, h, r, g, b) => {
+    gl.scissor(x, H - y - h, w, h);
+    gl.clearColor(r, g, b, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  };
+  gl.enable(gl.SCISSOR_TEST);
+  rect(0, 0, W, H, 0, 0, 0);
+  for (let i = 0; i < 12; i++) {
+    const v = i === n % 12 ? 1 : 0.2;
+    rect(16 + i * 51, 150, 45, 150, v, v, v);
+  }
+  if (eye) {
+    const a = [0.75, 0.25, 0.75], b = [0.19, 0.63, 0.19];
+    rect(360, 16, 120, 120, ...(n & 1 ? a : b));
+    rect(500, 16, 120, 120, ...(n & 1 ? b : a));
+  }
+}
+
+// Calls tick at `rate` per second without requestAnimationFrame, making up for late timers.
+function every(rate, tick) {
+  const period = 1000 / rate;
+  let next = performance.now() + period;
+  let timer;
+  const run = () => {
+    tick();
+    next += period;
+    const now = performance.now();
+    if (next < now) next = now;
+    timer = setTimeout(run, next - now);
+  };
+  timer = setTimeout(run, period);
+  return () => clearTimeout(timer);
+}
+
+// 120 H.264 frames of the pattern, the first a keyframe.
+async function encodeLoop(rate, eye) {
+  const canvas = new OffscreenCanvas(W, H);
+  const ctx = canvas.getContext('2d');
+  const chunks = [];
+  let description, failure;
+  const encoder = new VideoEncoder({
+    output: (chunk, meta) => {
+      if (meta && meta.decoderConfig && meta.decoderConfig.description) description = meta.decoderConfig.description;
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      chunks.push({ type: chunk.type, data });
+    },
+    error: (e) => { failure = e; },
+  });
+  encoder.configure({ codec: CODEC, width: W, height: H, framerate: rate, bitrate: 4e6, avc: { format: 'avc' } });
+  for (let i = 0; i < 120; i++) {
+    paint(ctx, i, eye);
+    const frame = new VideoFrame(canvas, { timestamp: Math.round(i * 1e6 / rate) });
+    encoder.encode(frame, { keyFrame: i === 0 });
+    frame.close();
+  }
+  await encoder.flush();
+  encoder.close();
+  if (failure) throw failure;
+  if (chunks.length !== 120) throw new Error('The encoder returned ' + chunks.length + ' of 120 frames.');
+  return { chunks, description };
+}
+
+async function workerMain({ path, rate, eye, canvas }) {
+  let n = 0;
+  if (path === 'worker2d') {
+    const ctx = canvas.getContext('2d');
+    every(rate, () => paint(ctx, n++, eye));
+  } else if (path === 'workergl') {
+    const gl = canvas.getContext('webgl');
+    every(rate, () => paintGL(gl, n++, eye));
+  } else if (path === 'decode') {
+    const { chunks, description } = await encodeLoop(rate, eye);
+    const ctx = canvas.getContext('2d');
+    const decoder = new VideoDecoder({
+      output: (frame) => { ctx.drawImage(frame, 0, 0, W, H); frame.close(); n++; },
+      error: (e) => postMessage({ error: String(e) }),
+    });
+    decoder.configure({ codec: CODEC, codedWidth: W, codedHeight: H, description, optimizeForLatency: true });
+    let i = 0;
+    every(rate, () => {
+      const chunk = chunks[i % chunks.length];
+      decoder.decode(new EncodedVideoChunk({ type: chunk.type, timestamp: Math.round(i++ * 1e6 / rate), data: chunk.data }));
+    });
+  } else if (path === 'track') {
+    if (!self.VideoTrackGenerator) throw new Error('No VideoTrackGenerator in this browser.');
+    const generator = new VideoTrackGenerator();
+    const writer = generator.writable.getWriter();
+    const source = new OffscreenCanvas(W, H);
+    const ctx = source.getContext('2d');
+    const track = generator.track;
+    postMessage({ track }, [track]);
+    every(rate, () => {
+      paint(ctx, n++, eye);
+      writer.write(new VideoFrame(source, { timestamp: Math.round(n * 1e6 / rate) }));
+    });
+  }
+  setInterval(() => postMessage({ draws: n }), 1000);
+}
+
+// A minimal fragmented MP4: one H.264 track, timescale 120000.
+function mux(chunks, description, rate, seconds) {
+  const TS = 120000, DUR = TS / rate;
+  const bytes = (...a) => new Uint8Array(a);
+  const u16 = (v) => bytes(v >>> 8, v);
+  const u32 = (v) => bytes(v >>> 24, v >>> 16, v >>> 8, v);
+  const str = (s) => new TextEncoder().encode(s);
+  const zeros = (n) => new Uint8Array(n);
+  const cat = (...parts) => {
+    const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+    let at = 0;
+    for (const p of parts) { out.set(p, at); at += p.length; }
+    return out;
+  };
+  const box = (type, ...parts) => { const body = cat(...parts); return cat(u32(body.length + 8), str(type), body); };
+  const full = (type, version, flags, ...parts) => box(type, u32(((version << 24) | flags) >>> 0), ...parts);
+  const matrix = cat(u32(0x10000), zeros(12), u32(0x10000), zeros(12), u32(0x40000000));
+  const avcc = ArrayBuffer.isView(description)
+    ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength)
+    : new Uint8Array(description);
+
+  const avc1 = box('avc1', zeros(6), u16(1), zeros(16), u16(W), u16(H), u32(0x480000), u32(0x480000), u32(0), u16(1),
+    zeros(32), u16(24), u16(0xffff), box('avcC', avcc));
+  const stbl = box('stbl', full('stsd', 0, 0, u32(1), avc1), full('stts', 0, 0, u32(0)), full('stsc', 0, 0, u32(0)),
+    full('stsz', 0, 0, u32(0), u32(0)), full('stco', 0, 0, u32(0)));
+  const minf = box('minf', full('vmhd', 0, 1, zeros(8)), box('dinf', full('dref', 0, 0, u32(1), full('url ', 0, 1))), stbl);
+  const mdia = box('mdia', full('mdhd', 0, 0, u32(0), u32(0), u32(TS), u32(0), u16(0x55c4), u16(0)),
+    full('hdlr', 0, 0, u32(0), str('vide'), zeros(12), bytes(0)), minf);
+  const trak = box('trak', full('tkhd', 0, 7, u32(0), u32(0), u32(1), u32(0), u32(0), zeros(8), zeros(8), matrix,
+    u32(W * 65536), u32(H * 65536)), mdia);
+  const moov = box('moov', full('mvhd', 0, 0, u32(0), u32(0), u32(TS), u32(0), u32(0x10000), u16(0x100), zeros(10), matrix,
+    zeros(24), u32(2)), trak, box('mvex', full('trex', 0, 0, u32(1), u32(1), u32(0), u32(0), u32(0))));
+  const init = cat(box('ftyp', str('isom'), u32(512), str('isomiso6avc1mp41')), moov);
+
+  const fragment = (sequence, baseTime) => {
+    const moof = (offset) => box('moof', full('mfhd', 0, 0, u32(sequence)), box('traf',
+      full('tfhd', 0, 0x020000, u32(1)),
+      full('tfdt', 1, 0, u32(0), u32(baseTime)),
+      full('trun', 0, 0x000701, u32(chunks.length), u32(offset),
+        ...chunks.flatMap((c) => [u32(DUR), u32(c.data.length), u32(c.type === 'key' ? 0x02000000 : 0x01010000)]))));
+    return cat(moof(moof(0).length + 8), box('mdat', ...chunks.map((c) => c.data)));
+  };
+  const fragments = [];
+  const groups = Math.ceil(seconds * rate / chunks.length);
+  for (let g = 0; g < groups; g++) fragments.push(fragment(g + 1, g * chunks.length * DUR));
+  return { init, fragments };
+}
+
+const PATHS = {
+  main2d: 'A main canvas (today)',
+  mainoff: 'B main OffscreenCanvas',
+  worker2d: 'C worker OffscreenCanvas 2D',
+  workergl: 'D worker WebGL',
+  decode: 'E worker WebCodecs decode',
+  track: 'F video: VideoTrackGenerator',
+  mse: 'G video: (Managed)MediaSource',
+};
+const stage = document.getElementById('stage');
+const out = document.getElementById('out');
+let current = null, stop = () => {}, generation = 0;
+let raf = 0, draws = 0, lines = {};
+
+(function countFrames() { raf++; requestAnimationFrame(countFrames); })();
+
+function watchVideo(video) {
+  let callbacks = 0, presented = 0, lastPresented = 0, lastTotal = 0, lastDropped = 0;
+  const onFrame = (now, meta) => { callbacks++; presented = meta.presentedFrames; video.requestVideoFrameCallback(onFrame); };
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(onFrame);
+  return () => {
+    const q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : { totalVideoFrames: 0, droppedVideoFrames: 0 };
+    lines.video = 'video: rVFC callbacks/s ' + callbacks + ', presentedFrames/s ' + (presented - lastPresented) +
+      ', totalVideoFrames/s ' + (q.totalVideoFrames - lastTotal) + ', dropped/s ' + (q.droppedVideoFrames - lastDropped);
+    callbacks = 0;
+    lastPresented = presented;
+    lastTotal = q.totalVideoFrames;
+    lastDropped = q.droppedVideoFrames;
+  };
+}
+
+function makeVideo() {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.autoplay = true;
+  video.playsInline = true;
+  video.disableRemotePlayback = true;
+  stage.append(video);
+  return video;
+}
+
+function fail(error) { lines.error = 'error: ' + (error && error.message ? error.message : error); }
+
+async function start(path) {
+  const mine = ++generation;
+  stop();
+  stop = () => {};
+  current = path;
+  draws = 0;
+  lines = {};
+  stage.replaceChildren();
+  for (const b of document.querySelectorAll('#paths button')) b.setAttribute('aria-pressed', String(b.dataset.path === path));
+  const rate = Number(document.getElementById('rate').value);
+  const eye = document.getElementById('eye').checked;
+  const cleanups = [];
+  stop = () => cleanups.splice(0).forEach((f) => f());
+
+  try {
+    if (path === 'mse') {
+      const Source = window.ManagedMediaSource || window.MediaSource;
+      if (!Source || !window.VideoEncoder) throw new Error('Needs (Managed)MediaSource and VideoEncoder (HTTPS).');
+      const video = makeVideo();
+      const report = watchVideo(video);
+      const id = setInterval(report, 1000);
+      cleanups.push(() => clearInterval(id));
+      const { chunks, description } = await encodeLoop(rate, eye);
+      if (mine !== generation) return;
+      const { init, fragments } = mux(chunks, description, rate, 10);
+      const source = new Source();
+      video.src = URL.createObjectURL(source);
+      await new Promise((resolve) => source.addEventListener('sourceopen', resolve, { once: true }));
+      const buffer = source.addSourceBuffer('video/mp4; codecs="' + CODEC + '"');
+      const append = (data) => new Promise((resolve, reject) => {
+        buffer.addEventListener('updateend', resolve, { once: true });
+        buffer.addEventListener('error', reject, { once: true });
+        buffer.appendBuffer(data);
+      });
+      await append(init);
+      for (const f of fragments) await append(f);
+      source.endOfStream();
+      video.loop = true;
+      await video.play();
+      lines.note = 'MSE through ' + (window.ManagedMediaSource ? 'ManagedMediaSource' : 'MediaSource') + ', ' + rate + ' fps file.';
+      return;
+    }
+
+    let canvas;
+    if (path !== 'track') {
+      canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      stage.append(canvas);
+    }
+
+    if (path === 'main2d' || path === 'mainoff') {
+      const target = path === 'mainoff' ? canvas.transferControlToOffscreen() : canvas;
+      const ctx = target.getContext('2d');
+      cleanups.push(every(rate, () => paint(ctx, draws++, eye)));
+      let last = 0;
+      const id = setInterval(() => { lines.draws = 'draws/s (callback rate only): ' + (draws - last); last = draws; }, 1000);
+      cleanups.push(() => clearInterval(id));
+      return;
+    }
+
+    const code = 'const W=' + W + ',H=' + H + ",CODEC='" + CODEC + "';\n" +
+      [paint, paintGL, every, encodeLoop, workerMain].join('\n') +
+      '\nonmessage = (e) => workerMain(e.data).catch((error) => postMessage({ error: String(error) }));';
+    const worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+    cleanups.push(() => worker.terminate());
+    let last = 0;
+    worker.onerror = (e) => fail(e.message);
+    worker.onmessage = ({ data }) => {
+      if (mine !== generation) return;
+      if (data.error) fail(data.error);
+      if (data.draws !== undefined) {
+        lines.draws = 'draws/s in the worker (callback rate only): ' + (data.draws - last);
+        last = data.draws;
+      }
+      if (data.track) {
+        const video = makeVideo();
+        const report = watchVideo(video);
+        const id = setInterval(report, 1000);
+        cleanups.push(() => clearInterval(id), () => data.track.stop());
+        video.srcObject = new MediaStream([data.track]);
+        video.play().catch(fail);
+      }
+    };
+    if (canvas) {
+      const off = canvas.transferControlToOffscreen();
+      worker.postMessage({ path, rate, eye, canvas: off }, [off]);
+    } else {
+      worker.postMessage({ path, rate, eye });
+    }
+  } catch (error) {
+    fail(error);
+  }
+}
+
+for (const [path, label] of Object.entries(PATHS)) {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.dataset.path = path;
+  button.onclick = () => start(path);
+  document.getElementById('paths').append(button);
+}
+for (const id of ['rate', 'eye']) document.getElementById(id).onchange = () => current && start(current);
+document.getElementById('boost').onchange = (e) => { document.getElementById('booster').style.display = e.target.checked ? 'block' : 'none'; };
+let scrolling, down = false;
+document.getElementById('scroll').onchange = (e) => {
+  const scroller = document.getElementById('scroller');
+  scroller.style.display = e.target.checked ? 'block' : 'none';
+  clearInterval(scrolling);
+  if (e.target.checked) scrolling = setInterval(() => { down = !down; scroller.scrollTo({ top: down ? 1900 : 0, behavior: 'smooth' }); }, 600);
+};
+
+setInterval(() => {
+  const standalone = matchMedia('(display-mode: standalone)').matches;
+  out.textContent = [
+    (standalone ? 'Home Screen web app' : 'browser tab') + ', secure context: ' + (isSecureContext ? 'yes' : 'NO (E, F, G need HTTPS)'),
+    'path: ' + (current ? PATHS[current] : 'none') + ', CSS booster: ' + (document.getElementById('boost').checked ? 'on' : 'off') +
+      ', scroll booster: ' + (document.getElementById('scroll').checked ? 'on' : 'off'),
+    'main-thread rAF/s: ' + raf + '  (about 60 = flag at default; 120 = flag off; 30 = Low Power Mode)',
+    lines.draws, lines.video, lines.note, lines.error,
+  ].filter(Boolean).join('\n');
+  raf = 0;
+}, 1000);
+</script>
+</body>
+</html>

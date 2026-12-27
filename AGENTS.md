@@ -153,4 +153,6 @@ The root holds what its tools read from there: `global.json` and
 this file, and `LICENSE.md`, the AGPL byte for byte. Code is in `src/`: the
 tool in `src/TeleHawk`, the web client and its browser tests in `src/web`
 (pnpm's project). Delta's skin, in `src/web/delta-skin`, stays as published:
-`.gitattributes` and the hooks leave it alone. Tests are in `tests/`.
+`.gitattributes` and the hooks leave it alone. Tests are in `tests/`,
+with `tests/high-frame-rate.html`, which measures what an iPhone presents above
+60 frames a second.
