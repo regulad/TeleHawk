@@ -84,17 +84,38 @@ async function center(target: Locator, across = 0.5, down = 0.5): Promise<[numbe
   return [box.x + box.width * across, box.y + box.height * down];
 }
 
-/** How far the middle of a canvas is from a color, as the largest difference in any channel. */
-function difference(page: Page, id: string, expected: number[]): Promise<number> {
+/** How far a point of a canvas is from a color, as the largest difference in any channel. */
+function difference(page: Page, id: string, expected: number[], down = 0.5): Promise<number> {
   return page.evaluate(
-    ([canvas, wanted]) => {
+    ([canvas, wanted, part]) => {
       const element = document.getElementById(canvas) as HTMLCanvasElement;
-      const data = element.getContext('2d')!.getImageData(element.width / 2, element.height / 2, 1, 1).data;
+      const data = element.getContext('2d')!.getImageData(element.width / 2, element.height * part, 1, 1).data;
       return Math.max(...wanted.map((value, channel) => Math.abs(data[channel]! - value)));
     },
-    [id, expected] as const,
+    [id, expected, down] as const,
   );
 }
+
+// Safari's engine ignores the source rectangle when a VideoFrame is drawn
+// (https://bugs.webkit.org/show_bug.cgi?id=260459). Playwright's WebKit on Windows can't decode video,
+// so this imitates the bug in the engines that can.
+test('keeps the screens apart where the source rectangle is ignored', async ({ page, host }) => {
+  await page.addInitScript(() => {
+    const draw = CanvasRenderingContext2D.prototype.drawImage as (...args: unknown[]) => void;
+    CanvasRenderingContext2D.prototype.drawImage = function (this: CanvasRenderingContext2D, ...args: unknown[]) {
+      const ignored = args.length === 9 && 'VideoFrame' in window && args[0] instanceof VideoFrame;
+      draw.apply(this, ignored ? [args[0], ...args.slice(5)] : args);
+    } as typeof CanvasRenderingContext2D.prototype.drawImage;
+  });
+  await play(page, host.url);
+  test.skip(!(await page.evaluate(() => 'VideoDecoder' in window)), "Playwright's WebKit on Windows has no WebCodecs.");
+
+  // Each canvas holds one screen from its top to its bottom, and nothing of the other.
+  for (const down of [0.25, 0.75]) {
+    await expect.poll(() => difference(page, 'top', [0xc0, 0x20, 0x20], down)).toBeLessThan(10);
+    await expect.poll(() => difference(page, 'bottom', [0x20, 0x30, 0xc0], down)).toBeLessThan(10);
+  }
+});
 
 test('draws each screen on its own canvas', async ({ page, host }) => {
   const problems = await play(page, host.url);

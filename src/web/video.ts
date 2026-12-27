@@ -39,8 +39,8 @@ export class Picture {
 
     const decoder = new VideoDecoder({
       output: (frame) => {
-        draw(this.#top, frame, video.top);
-        draw(this.#bottom, frame, video.bottom);
+        draw(this.#top, frame, video, video.top);
+        draw(this.#bottom, frame, video, video.bottom);
         frame.close();
       },
       error: (error) => this.#onFailure(`Can't decode ${video.codec}: ${error.message}`, error.name === 'NotSupportedError'),
@@ -77,7 +77,8 @@ export class Picture {
   }
 }
 
-function draw(canvas: HTMLCanvasElement, frame: VideoFrame, rect: Rect | null): void {
+/** Makes the canvas the size of one screen and draws that screen of the picture into it. */
+function draw(canvas: HTMLCanvasElement, frame: VideoFrame, video: Video, rect: Rect | null): void {
   if (!rect) {
     return;
   }
@@ -88,5 +89,8 @@ function draw(canvas: HTMLCanvasElement, frame: VideoFrame, rect: Rect | null): 
     canvas.height = height;
   }
 
-  canvas.getContext('2d')?.drawImage(frame, x, y, width, height, 0, 0, width, height);
+  // This is a workaround for https://bugs.webkit.org/show_bug.cgi?id=260459: Safari ignores the
+  // source rectangle of a VideoFrame. So the whole picture is drawn, shifted so that the screen
+  // lands on the canvas, which clips the rest.
+  canvas.getContext('2d')?.drawImage(frame, -x, -y, video.width, video.height);
 }

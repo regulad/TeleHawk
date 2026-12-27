@@ -50,6 +50,10 @@ operator decided. It won't be submitted to BizHawk.
   the client first.
 - A `localhost` prefix makes `HttpListener` refuse the `Host` header that
   `tailscale serve` passes on. The IP-literal prefixes accept it.
+- Safari ignores `drawImage`'s source rectangle for a `VideoFrame` (WebKit bug
+  260459), which showed the top screen on both canvases. `video.ts` draws the
+  whole picture shifted instead. A browser test imitates the bug, since no
+  test browser on Windows has both WebKit and WebCodecs.
 - Firefox ignores the color space given to `VideoDecoder`, so the stream
   itself says BT.709.
 - Playwright's WebKit on Windows has neither Web Audio nor WebCodecs. The audio
