@@ -1,3 +1,5 @@
 # esbuild's install script puts this platform's compiled binary in place, which the build needs.
 allowBuilds:
   esbuild: true
+patchedDependencies:
+  ios-vibrator-pro-max@3.0.3: patches/ios-vibrator-pro-max@3.0.3.patch

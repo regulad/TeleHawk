@@ -1,19 +1,13 @@
 import type { Stylus } from './protocol';
+import type { Box } from './skin';
+import type { SkinView } from './skin-view';
 
-// Clockwise from east, one entry per 45 degrees.
-const DIRECTIONS = [
-  ['Right'],
-  ['Right', 'Down'],
-  ['Down'],
-  ['Down', 'Left'],
-  ['Left'],
-  ['Left', 'Up'],
-  ['Up'],
-  ['Up', 'Right'],
-];
+// A skin's menu button, which is held like any other and opens the menu when it is let go.
+const MENU = 'Menu';
 
-// The part of the pad's radius around its center that presses nothing.
-const DEAD_ZONE = 0.2;
+// The vibration a button press asks for, in milliseconds: long enough for the haptics polyfill to see
+// it while the same event is being handled, and short enough that the next movement doesn't tick too.
+const TICK_MILLISECONDS = 5;
 
 // The W3C standard gamepad's button indices, by the DS button in the same position.
 // https://w3c.github.io/gamepad/#remapping
@@ -32,60 +26,70 @@ const GAMEPAD_BUTTONS: ReadonlyArray<readonly [number, string]> = [
   [15, 'Right'],
 ];
 
-function directions(pad: Element, x: number, y: number): string[] {
-  const box = pad.getBoundingClientRect();
-  const dx = (x - (box.left + box.width / 2)) / (box.width / 2);
-  const dy = (y - (box.top + box.height / 2)) / (box.height / 2);
-  if (Math.hypot(dx, dy) < DEAD_ZONE) {
-    return [];
-  }
-
-  const sector = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
-  return DIRECTIONS[(sector + DIRECTIONS.length) % DIRECTIONS.length] ?? [];
+/** A skin's input names are in lower case; the server's buttons start with a capital. */
+function capitalized(name: string): string {
+  return name.charAt(0).toUpperCase() + name.slice(1).toLowerCase();
 }
 
-/** The on-screen buttons and the stylus. */
+/** The skin's buttons and touch screen, and gamepads. */
 export class Controls {
-  /** Each finger's buttons, and whether it started on the directional pad. */
-  readonly #fingers = new Map<number, { pad: Element | null; buttons: string[] }>();
-  readonly #screen: HTMLCanvasElement;
-  readonly #root: HTMLElement;
+  /** The buttons under each finger. */
+  readonly #fingers = new Map<number, string[]>();
+  /** The fingers that pressed a button and haven't ticked for it yet. */
+  readonly #owed = new Set<number>();
+  readonly #skin: SkinView;
   readonly #onChange: () => void;
-  #stylus: (Stylus & { pointer: number }) | null = null;
+  #stylus: (Stylus & { pointer: number; area: Box }) | null = null;
   #touchSize = { width: 0, height: 0 };
 
-  constructor(root: HTMLElement, screen: HTMLCanvasElement, onChange: () => void) {
-    this.#root = root;
-    this.#screen = screen;
+  constructor(surface: HTMLElement, skin: SkinView, onChange: () => void, onMenu: () => void) {
+    this.#skin = skin;
     this.#onChange = onChange;
 
-    for (const pad of root.querySelectorAll('.pad')) {
-      pad.addEventListener('pointerdown', (event) => this.#press(event as PointerEvent));
-      pad.addEventListener('pointermove', (event) => this.#slide(event as PointerEvent));
-      pad.addEventListener('pointerup', (event) => this.#lift(event as PointerEvent));
-      pad.addEventListener('pointercancel', (event) => this.#lift(event as PointerEvent));
-    }
+    surface.addEventListener('pointerdown', (event) => {
+      // The skin view's own menu button takes its clicks itself.
+      if ((event.target as Element).closest('button')) {
+        return;
+      }
 
-    screen.addEventListener('pointerdown', (event) => {
       event.preventDefault();
-      screen.setPointerCapture(event.pointerId);
-      this.#moveStylus(event);
+      surface.setPointerCapture(event.pointerId);
+      const area = skin.touchAreaAt(event.clientX, event.clientY);
+      if (area) {
+        this.#moveStylus(event, area);
+      } else {
+        this.#fingers.set(event.pointerId, []);
+        this.#slide(event);
+      }
     });
-    screen.addEventListener('pointermove', (event) => {
+    surface.addEventListener('pointermove', (event) => {
       if (this.#stylus?.pointer === event.pointerId) {
-        this.#moveStylus(event);
+        this.#moveStylus(event, this.#stylus.area);
+      } else {
+        this.#slide(event);
       }
     });
     for (const type of ['pointerup', 'pointercancel'] as const) {
-      screen.addEventListener(type, (event) => {
+      surface.addEventListener(type, (event) => {
         if (this.#stylus?.pointer === event.pointerId) {
           this.#stylus = null;
           this.#onChange();
+          return;
+        }
+
+        const buttons = this.#fingers.get(event.pointerId);
+        if (buttons) {
+          this.#tick(event.pointerId);
+          this.#fingers.delete(event.pointerId);
+          this.#onChange();
+          if (type === 'pointerup' && buttons.includes(MENU)) {
+            onMenu();
+          }
         }
       });
     }
 
-    root.addEventListener('contextmenu', (event) => event.preventDefault());
+    surface.addEventListener('contextmenu', (event) => event.preventDefault());
   }
 
   /** The stylus's coordinate space, from the server's layout. */
@@ -97,14 +101,9 @@ export class Controls {
     return this.#stylus;
   }
 
-  /** The buttons held on screen or on a connected gamepad. */
+  /** The buttons held on the skin or on a connected gamepad. */
   pressed(): Set<string> {
-    const pressed = new Set<string>();
-    for (const finger of this.#fingers.values()) {
-      for (const name of finger.buttons) {
-        pressed.add(name);
-      }
-    }
+    const pressed = new Set([...this.#fingers.values()].flat());
 
     // Gamepads exist only in secure contexts.
     for (const gamepad of navigator.getGamepads?.() ?? []) {
@@ -133,66 +132,53 @@ export class Controls {
 
   releaseAll(): void {
     this.#fingers.clear();
+    this.#owed.clear();
     this.#stylus = null;
-    this.#show();
     this.#onChange();
   }
 
-  #press(event: PointerEvent): void {
-    event.preventDefault();
-    const pad = (event.target as Element).closest('[data-dpad]');
-    this.#fingers.set(event.pointerId, { pad, buttons: [] });
-    this.#slide(event);
-  }
-
+  /** A finger presses whatever is under it, so that sliding from B to A works. */
   #slide(event: PointerEvent): void {
-    const finger = this.#fingers.get(event.pointerId);
-    if (!finger) {
+    const held = this.#fingers.get(event.pointerId);
+    if (!held) {
       return;
     }
 
-    // A thumb that started on the pad keeps steering it, wherever it drifts. Other fingers press
-    // whatever is under them, so that sliding from B to A works.
-    if (finger.pad) {
-      finger.buttons = directions(finger.pad, event.clientX, event.clientY);
-    } else {
-      const under = document.elementFromPoint(event.clientX, event.clientY)?.closest('button[data-button]');
-      const name = under?.getAttribute('data-button');
-      finger.buttons = name ? [name] : [];
+    const buttons = this.#skin.inputsAt(event.clientX, event.clientY).map(capitalized);
+    if (buttons.some((button) => !held.includes(button))) {
+      this.#owed.add(event.pointerId);
     }
 
-    this.#show();
+    // Not as the finger comes down: on an iPhone, only its movement and its release can tick.
+    if (event.type === 'pointermove') {
+      this.#tick(event.pointerId);
+    }
+
+    this.#fingers.set(event.pointerId, buttons);
     this.#onChange();
   }
 
-  #lift(event: PointerEvent): void {
-    if (this.#fingers.delete(event.pointerId)) {
-      this.#show();
-      this.#onChange();
+  /** The tap a phone gives for a button, as Delta gives one for each it newly presses. */
+  #tick(pointer: number): void {
+    if (this.#owed.delete(pointer)) {
+      navigator.vibrate?.(TICK_MILLISECONDS);
     }
   }
 
-  #moveStylus(event: PointerEvent): void {
+  #moveStylus(event: PointerEvent, area: Box): void {
     const { width, height } = this.#touchSize;
     if (!width) {
       return;
     }
 
-    const box = this.#screen.getBoundingClientRect();
     const scale = (value: number, size: number, limit: number) =>
       Math.min(limit - 1, Math.max(0, Math.floor((value / size) * limit)));
     this.#stylus = {
       pointer: event.pointerId,
-      x: scale(event.clientX - box.left, box.width, width),
-      y: scale(event.clientY - box.top, box.height, height),
+      area,
+      x: scale(event.clientX - area.x, area.width, width),
+      y: scale(event.clientY - area.y, area.height, height),
     };
     this.#onChange();
-  }
-
-  #show(): void {
-    const pressed = new Set([...this.#fingers.values()].flatMap((finger) => finger.buttons));
-    for (const element of this.#root.querySelectorAll('.pad [data-button]')) {
-      element.classList.toggle('down', pressed.has(element.getAttribute('data-button') ?? ''));
-    }
   }
 }

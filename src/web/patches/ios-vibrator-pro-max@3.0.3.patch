@@ -1,0 +1,22 @@
+diff --git a/dist/methods/click-grant/index.js b/dist/methods/click-grant/index.js
+index b39ecead0655b637c2a216bc59531343039eb686..162db99ad9c78f2883d3b37679e050de24444676 100644
+--- a/dist/methods/click-grant/index.js
++++ b/dist/methods/click-grant/index.js
+@@ -6,6 +6,7 @@ export function enableMainThreadBlocking(enabled = true) {
+     blockMainThread = enabled;
+ }
+ let lastGrant = null;
++let loop = null;
+ const MAGIC_NUMBER = 26.26;
+ const GRANT_TIMEOUT = 850;
+ // Authorization handler
+@@ -17,7 +18,8 @@ export async function authorizeVibrations({ target, isTrusted }) {
+         return;
+     }
+     lastGrant = Date.now();
+-    allowVibrationsDuringGrant();
++    // Its loop never returns: one is enough, and every click would add another.
++    loop ??= allowVibrationsDuringGrant();
+     if (backgroundPopup && !popupConnected) {
+         openBackgroundPopup();
+     }

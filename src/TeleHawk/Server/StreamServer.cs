@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Vortice.MediaFoundation;
 
@@ -132,7 +133,7 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
             var request = context.Request;
             if (!AccessRules.HostAllowed(request.UserHostName))
             {
-                Refuse(context.Response, HttpStatusCode.Forbidden);
+                Answer(context.Response, HttpStatusCode.Forbidden);
             }
             else if (!request.IsWebSocketRequest)
             {
@@ -140,7 +141,7 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
             }
             else if (!AccessRules.OriginAllowed(request.Headers["Origin"], request.UserHostName))
             {
-                Refuse(context.Response, HttpStatusCode.Forbidden);
+                Answer(context.Response, HttpStatusCode.Forbidden);
             }
             else
             {
@@ -198,22 +199,40 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
         var name = path == "/" ? "index.html" : path.Substring(1);
         if (context.Request.HttpMethod != "GET" || name.IndexOfAny(['/', '\\']) >= 0 || assets(name) is not { } body)
         {
-            Refuse(response, HttpStatusCode.NotFound);
+            Answer(response, HttpStatusCode.NotFound);
             return;
         }
 
+        // A browser keeps the file but asks each time whether it changed, so that a new DLL's page is
+        // used at once while an unchanged skin and pdf.js aren't sent again.
+        var tag = EntityTag(body);
         response.ContentType = ContentTypeOf(name);
-        response.Headers["Cache-Control"] = "no-store";
+        response.Headers["Cache-Control"] = "no-cache";
+        response.Headers["ETag"] = tag;
         response.Headers["X-Content-Type-Options"] = "nosniff";
         response.Headers["Referrer-Policy"] = "no-referrer";
+        // Inline styles are allowed for the haptics polyfill, which places its switches with them.
         response.Headers["Content-Security-Policy"] =
-            "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        if (context.Request.Headers["If-None-Match"] == tag)
+        {
+            Answer(response, HttpStatusCode.NotModified);
+            return;
+        }
+
         response.ContentLength64 = body.Length;
         response.OutputStream.Write(body, 0, body.Length);
         response.Close();
     }
 
-    private static void Refuse(HttpListenerResponse response, HttpStatusCode status)
+    private static string EntityTag(byte[] body)
+    {
+        using var sha256 = SHA256.Create();
+        return "\"" + Convert.ToBase64String(sha256.ComputeHash(body)) + "\"";
+    }
+
+    /// <summary>Answers with a status and no body.</summary>
+    private static void Answer(HttpListenerResponse response, HttpStatusCode status)
     {
         response.StatusCode = (int)status;
         response.Close();

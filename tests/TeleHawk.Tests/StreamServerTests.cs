@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
@@ -46,6 +48,28 @@ public sealed class StreamServerTests
 
         Assert.AreEqual("page", await reader.ReadToEndAsync());
         Assert.AreEqual("text/html; charset=utf-8", response.ContentType);
+    }
+
+    [TestMethod]
+    public async Task SendsAFileAgainOnlyWhenItChanged()
+    {
+        using var http = new HttpClient();
+        var url = $"http://127.0.0.1:{_port}/";
+
+        using var first = await http.GetAsync(url);
+        var tag = first.Headers.ETag;
+        Assert.IsNotNull(tag);
+
+        using var again = new HttpRequestMessage(HttpMethod.Get, url);
+        again.Headers.IfNoneMatch.Add(tag);
+        using var unchanged = await http.SendAsync(again);
+        Assert.AreEqual(HttpStatusCode.NotModified, unchanged.StatusCode);
+        Assert.AreEqual(0, (await unchanged.Content.ReadAsByteArrayAsync()).Length);
+
+        using var stale = new HttpRequestMessage(HttpMethod.Get, url);
+        stale.Headers.IfNoneMatch.Add(new EntityTagHeaderValue("\"other\""));
+        using var changed = await http.SendAsync(stale);
+        Assert.AreEqual("page", await changed.Content.ReadAsStringAsync());
     }
 
     [TestMethod]

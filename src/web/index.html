@@ -2,47 +2,35 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <!-- An opaque status bar, with the page below it, and a skin's art above its top screen running
+         off the page behind it. Under a translucent one, the page would end a status bar's height
+         short of the screen, leaving a band at the bottom. This is a workaround for
+         https://bugs.webkit.org/show_bug.cgi?id=301108 -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="stylesheet" href="app.css" />
     <title>TeleHawk</title>
   </head>
   <body>
-    <main>
-      <div id="screens">
-        <canvas id="top" width="256" height="192" aria-label="Top screen"></canvas>
-        <canvas id="bottom" width="256" height="192" aria-label="Touch screen"></canvas>
-        <p id="notice" role="status" hidden></p>
-      </div>
+    <!-- A Delta skin: the game's screens and the skin's art go in here. -->
+    <div id="skin">
+      <button type="button" id="skin-menu" data-menu hidden>Menu</button>
+    </div>
 
-      <div id="left" class="pad">
-        <button type="button" class="shoulder" data-button="L">L</button>
-        <div id="dpad" data-dpad role="group" aria-label="Directional pad">
-          <span data-button="Up">&#9650;</span>
-          <span data-button="Left">&#9664;</span>
-          <span data-button="Right">&#9654;</span>
-          <span data-button="Down">&#9660;</span>
-        </div>
-        <button type="button" class="small" data-button="Select">Select</button>
-      </div>
-
-      <div id="right" class="pad">
-        <button type="button" class="shoulder" data-button="R">R</button>
-        <div id="face" role="group" aria-label="Face buttons">
-          <button type="button" data-button="X">X</button>
-          <button type="button" data-button="Y">Y</button>
-          <button type="button" data-button="A">A</button>
-          <button type="button" data-button="B">B</button>
-        </div>
-        <button type="button" class="small" data-button="Start">Start</button>
-      </div>
-    </main>
+    <p id="notice" role="status" hidden></p>
 
     <div id="overlay">
       <button type="button" id="play" disabled>Connecting&#8230;</button>
       <p id="status" role="status"></p>
+      <label class="choice">Load a Delta skin<input type="file" id="skin-file" hidden /></label>
+      <p id="skin-status" role="status"></p>
+      <button type="button" class="choice" id="remove-skin" hidden>Use Delta's skin</button>
+      <button type="button" class="choice" id="fullscreen" hidden>Full screen</button>
+      <p id="hint" hidden>For full screen, add this page to your Home Screen: Share, then Add to Home Screen.</p>
     </div>
 
     <noscript>TeleHawk needs JavaScript.</noscript>

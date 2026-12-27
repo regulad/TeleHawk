@@ -13,7 +13,11 @@
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.0",
-    "modern-normalize": "^3.0.1"
+    "fflate": "0.8.4",
+    "idb-keyval": "6.3.0",
+    "ios-vibrator-pro-max": "3.0.3",
+    "modern-normalize": "^3.0.1",
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
@@ -21,6 +25,7 @@
     "@types/node": "^26.0.0",
     "browserslist-to-esbuild": "^2.1.1",
     "esbuild": "^0.28.2",
+    "mupdf": "1.28.6",
     "typescript": "^7.1.2"
   }
 }

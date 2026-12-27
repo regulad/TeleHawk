@@ -8,15 +8,15 @@ touches and buttons back. BizHawk on your PC stays the only copy of the game,
 so your save, Lua scripts such as Archipelago's connector, and trackers keep
 working as before. It is not affiliated with the BizHawk team.
 
-TeleHawk targets only the Nintendo DS for now. It may expand to other systems
-if there is demand.
+TeleHawk targets only the Nintendo DS and the iPhone for now. It may expand to
+other systems and devices if there is demand.
 
 ## Requirements
 
 - BizHawk 2.11.1 on Windows.
 - [Tailscale](https://tailscale.com/) on the PC and the phone, with HTTPS
   certificates enabled for the tailnet.
-- A current Safari, Chrome, or Firefox.
+- An iPhone with a current Safari.
 
 ## Use
 
@@ -25,8 +25,15 @@ if there is demand.
    whether to trust it.
 3. Run the `tailscale serve` command that the TeleHawk window shows. Windows may
    want an administrator's terminal for it.
-4. On the phone, open the address that `tailscale serve status` prints, and
-   add it to the Home Screen to play without the browser's bars.
+4. On the iPhone, open the address that `tailscale serve status` prints, add it
+   to the Home Screen, and play from there: that is the only way it gets the
+   whole screen.
+
+The controls are [Delta](https://github.com/rileytestut/Delta)'s standard
+Nintendo DS skin, and each button you press ticks, as in Delta. To use another, open the menu with the skin's menu button,
+tap **Load a Delta skin** and pick a DS `.deltaskin` file. The browser keeps
+it; a page on the Home Screen keeps its own, so load it there. The same menu
+goes back to Delta's.
 
 The video is AV1 where the PC's graphics card encodes it and the phone decodes
 it, and H.264 otherwise; the two agree on it when the page connects.
@@ -71,3 +78,4 @@ accelerate the iteration of this project.
 
 TeleHawk is free software under the GNU Affero General Public License,
 version 3 or (at your option) any later version. See [LICENSE.md](LICENSE.md).
+The default skin is Delta's, by Riley Testut, under the AGPL, version 3.

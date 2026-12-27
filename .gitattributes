@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Delta's skin, byte for byte as published: its files hold carriage returns.
+src/web/delta-skin/** -text
