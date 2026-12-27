@@ -137,6 +137,47 @@ button {
   opacity: 0.6;
 }
 
+/* Rewind, play or fast forward: three radios that look like one switch. */
+#speed {
+  display: flex;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  border-radius: 0.5rem;
+  overflow: hidden;
+  background: var(--key);
+  font-weight: 600;
+}
+
+#speed[hidden] {
+  display: none;
+}
+
+#speed legend,
+#speed input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#speed span {
+  display: block;
+  padding: 0.7rem 0.9rem;
+  cursor: pointer;
+}
+
+#speed input:checked + span {
+  background: var(--text);
+  color: var(--background);
+}
+
+#speed input:focus-visible + span {
+  outline: 2px solid;
+  outline-offset: -4px;
+}
+
 .choice {
   padding: 0.6rem 1.2rem;
   border-radius: 0.5rem;

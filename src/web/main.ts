@@ -33,6 +33,7 @@ const skinFile = element<HTMLInputElement>('skin-file');
 const removeSkin = element<HTMLButtonElement>('remove-skin');
 const fullscreen = element<HTMLButtonElement>('fullscreen');
 const hint = element<HTMLParagraphElement>('hint');
+const speeds = element<HTMLFieldSetElement>('speed');
 // Apart from the connection's status, which the next message from the server replaces.
 const skinStatus = element<HTMLParagraphElement>('skin-status');
 
@@ -100,6 +101,8 @@ function fillScreen(): void {
 
 /** What the overlay offers besides playing. */
 function showChoices(): void {
+  // Once playing: there is nothing to rewind or hurry before.
+  speeds.hidden = !started;
   removeSkin.hidden = !custom;
   fullscreen.hidden = !canFillScreen() || document.fullscreenElement !== null;
   const installed = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
@@ -117,6 +120,14 @@ function showOverlay(action: string | null, message = ''): void {
 function openMenu(): void {
   controls.releaseAll();
   showOverlay(hello ? 'Resume' : null);
+}
+
+/** Asks for rewind, play or fast forward, which lasts until the next time, and shows it as chosen. */
+function setSpeed(speed: string): void {
+  speeds.querySelector<HTMLInputElement>(`input[value="${speed}"]`)!.checked = true;
+  if (hello && socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ speed }));
+  }
 }
 
 let stock: Skin | null = null;
@@ -176,6 +187,8 @@ function onText(text: string): void {
     lastInput = '';
     controls.touchSize = { width: message.touchWidth, height: message.touchHeight };
     needStock();
+    // The server starts a new client at play.
+    setSpeed('play');
     void negotiate(socket!, message);
     if (started) {
       overlay.hidden = true;
@@ -232,18 +245,12 @@ async function keepAwake(): Promise<void> {
   }
 }
 
-play.addEventListener('click', () => {
-  started = true;
-  if (!hello) {
-    showOverlay(null);
-    connect();
-    return;
-  }
-
+/** Closes the menu and plays, from a user's gesture, which sound and full screen need. */
+function resume(sampleRate: number): void {
   overlay.hidden = true;
   void keepAwake();
   if (!soundFailed) {
-    audio.start(hello.sampleRate).catch((error: unknown) => {
+    audio.start(sampleRate).catch((error: unknown) => {
       // The next press plays without it.
       soundFailed = true;
       showOverlay('Play without sound', error instanceof Error ? error.message : String(error));
@@ -253,6 +260,24 @@ play.addEventListener('click', () => {
   // On a phone or tablet. A window on a desktop is left as it is.
   if (matchMedia('(pointer: coarse)').matches) {
     fillScreen();
+  }
+}
+
+play.addEventListener('click', () => {
+  started = true;
+  if (hello) {
+    resume(hello.sampleRate);
+  } else {
+    showOverlay(null);
+    connect();
+  }
+});
+
+// Choosing a speed goes back to the game, where its effect shows.
+speeds.addEventListener('change', (event) => {
+  setSpeed((event.target as HTMLInputElement).value);
+  if (hello) {
+    resume(hello.sampleRate);
   }
 });
 
@@ -297,6 +322,8 @@ document.addEventListener('gesturestart', (event) => event.preventDefault());
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     controls.releaseAll();
+    // Nothing should run on unwatched.
+    setSpeed('play');
   } else {
     void keepAwake();
   }

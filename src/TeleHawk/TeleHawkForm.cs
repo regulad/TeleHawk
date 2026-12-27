@@ -23,6 +23,9 @@ public sealed class TeleHawkForm : ToolFormBase, IExternalToolForm
 
     private readonly Label _status = new() { Dock = DockStyle.Fill, Padding = new Padding(8) };
     private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 1000 };
+    // BizHawk's fast-forward hotkey, held.
+    private readonly OverrideAdapter _fastForward = new();
+    private bool _rewinding;
     private StreamServer? _server;
     private string? _failure;
     private DsScreenSettings _screens;
@@ -33,6 +36,7 @@ public sealed class TeleHawkForm : ToolFormBase, IExternalToolForm
         ClientSize = new Size(460, 170);
         MinimumSize = Size;
         Controls.Add(_status);
+        _fastForward.SetButton("Fast Forward", true);
         _refresh.Tick += (_, _) => ShowStatus();
         Load += (_, _) => StartServer();
         FormClosed += (_, _) => StopServer();
@@ -56,6 +60,18 @@ public sealed class TeleHawkForm : ToolFormBase, IExternalToolForm
     public override void Restart()
     {
         _frame = 0;
+    }
+
+    // Each pass of BizHawk's loop, before it decides how to step: rewind and fast-forward are held as
+    // keys on this PC would hold them, so that nothing in BizHawk's settings changes.
+    protected override void GeneralUpdate()
+    {
+        var speed = _server?.Speed ?? PlaybackSpeed.Play;
+        SetRewinding(speed == PlaybackSpeed.Rewind);
+        if (speed == PlaybackSpeed.FastForward)
+        {
+            InputManager.ClientControls.Overrides(_fastForward);
+        }
     }
 
     protected override void UpdateBefore() => ApplyInput();
@@ -98,9 +114,19 @@ public sealed class TeleHawkForm : ToolFormBase, IExternalToolForm
         ShowStatus();
     }
 
+    // Only changed when this tool's client asks, so that TAStudio's own rewinding is left alone.
+    private void SetRewinding(bool rewinding)
+    {
+        if (rewinding != _rewinding)
+        {
+            MainForm.PressRewind = _rewinding = rewinding;
+        }
+    }
+
     private void StopServer()
     {
         _refresh.Stop();
+        SetRewinding(false);
         _server?.Dispose();
         _server = null;
     }

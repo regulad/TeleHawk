@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -198,6 +199,76 @@ public sealed class StreamServerTests
     }
 
     [TestMethod]
+    public async Task RunsAtTheSpeedTheClientAsksForUntilItLeaves()
+    {
+        using var socket = await ConnectAsync();
+        await ReceiveAsync(socket);
+        Assert.AreEqual(PlaybackSpeed.Play, _server.Speed);
+
+        await SendTextAsync(socket, "{\"speed\":\"fast\"}");
+        await WaitUntilAsync(() => _server.Speed == PlaybackSpeed.FastForward);
+        await SendTextAsync(socket, "{\"speed\":\"rewind\"}");
+        await WaitUntilAsync(() => _server.Speed == PlaybackSpeed.Rewind);
+
+        // No sound while rewinding: the first to arrive is what is made once playing again.
+        _server.PublishAudio(new short[100 * Protocol.Channels], 100);
+        await SendTextAsync(socket, "{\"speed\":\"play\"}");
+        await WaitUntilAsync(() => _server.Speed == PlaybackSpeed.Play);
+        _server.PublishAudio(new short[200 * Protocol.Channels], 200);
+        var (_, sound) = await ReceiveAsync(socket);
+        Assert.AreEqual(Protocol.HeaderLength + (200 * Protocol.Channels * sizeof(short)), sound.Length);
+
+        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, _timeout.Token);
+        await WaitUntilAsync(() => !_server.HasClient);
+
+        Assert.AreEqual(PlaybackSpeed.Play, _server.Speed);
+    }
+
+    [TestMethod]
+    public async Task SendsNoMoreSoundThanPlaysInRealTime()
+    {
+        using var socket = await ConnectAsync();
+        await ReceiveAsync(socket);
+
+        // A second of fast-forward's sound at four times the speed: each sixtieth brings four frames'.
+        const int PerFrame = Protocol.SampleRate / 60;
+        var sending = Task.Run(async () =>
+        {
+            var clock = Stopwatch.StartNew();
+            while (clock.Elapsed < TimeSpan.FromSeconds(1))
+            {
+                for (var i = 0; i < 4; i++)
+                {
+                    _server.PublishAudio(new short[PerFrame * Protocol.Channels], PerFrame);
+                }
+
+                await Task.Delay(16);
+            }
+        });
+
+        var received = 0;
+        using var quiet = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        var buffer = new byte[16384];
+        try
+        {
+            while (true)
+            {
+                var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), quiet.Token);
+                received += (result.Count - Protocol.HeaderLength) / (Protocol.Channels * sizeof(short));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Nothing more is coming.
+        }
+
+        await sending;
+        // About the second that passed and the burst allowed, not the four seconds made.
+        Assert.IsGreaterThan(Protocol.SampleRate / 2, received);
+        Assert.IsLessThan(Protocol.SampleRate * 8 / 5, received);
+    }
+
+    [TestMethod]
     public async Task ANewerClientTakesOver()
     {
         using var first = await ConnectAsync();
@@ -229,6 +300,9 @@ public sealed class StreamServerTests
     private Task AnswerAsync(ClientWebSocket socket, params string[] codecs) => socket.SendAsync(
         new ArraySegment<byte>(Encoding.UTF8.GetBytes($"{{\"codecs\":[{string.Join(",", codecs.Select(c => $"\"{c}\""))}]}}")),
         WebSocketMessageType.Text, true, _timeout.Token);
+
+    private Task SendTextAsync(ClientWebSocket socket, string message) => socket.SendAsync(
+        new ArraySegment<byte>(Encoding.UTF8.GetBytes(message)), WebSocketMessageType.Text, true, _timeout.Token);
 
     // The types of an Annex B stream's NAL units (H.264's Table 7-1), each after a 00 00 01 start code.
     private static IEnumerable<int> NalUnitTypes(byte[] data)

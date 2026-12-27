@@ -1,6 +1,6 @@
 // Usage: DevHost [port] [folder with the built web client] [tone's peak, 0-32767]
 // Prints "ready" once listening, then an "input <mask> <touching> <x> <y>" line whenever the input
-// changes. Exits when its standard input closes. It is silent unless given a peak: it still sends
+// changes, and a "speed <speed>" line whenever the client's speed does. Exits when its standard input closes. It is silent unless given a peak: it still sends
 // sound, as zeros, so that no test run can ever be heard, whatever device a browser plays into.
 using System.Diagnostics;
 using System.IO;
@@ -36,6 +36,7 @@ var clock = Stopwatch.StartNew();
 long frames = 0;
 long samplesSent = 0;
 var lastInput = "0 False 0 0";
+var lastSpeed = PlaybackSpeed.Play;
 
 while (!stop)
 {
@@ -74,6 +75,12 @@ while (!stop)
 
     samplesSent = due;
     server.PublishAudio(samples, count);
+
+    if (server.Speed != lastSpeed)
+    {
+        lastSpeed = server.Speed;
+        Console.WriteLine($"speed {lastSpeed}");
+    }
 
     var input = server.TakeInput();
     var line = $"{input.Buttons} {input.Touching} {input.TouchX} {input.TouchY}";

@@ -26,6 +26,12 @@
     <div id="overlay">
       <button type="button" id="play" disabled>Connecting&#8230;</button>
       <p id="status" role="status"></p>
+      <fieldset id="speed" hidden>
+        <legend>Speed</legend>
+        <label><input type="radio" name="speed" value="rewind" /><span>Rewind</span></label>
+        <label><input type="radio" name="speed" value="play" checked /><span>Play</span></label>
+        <label><input type="radio" name="speed" value="fast" /><span>Fast forward</span></label>
+      </fieldset>
       <label class="choice">Load a Delta skin<input type="file" id="skin-file" hidden /></label>
       <p id="skin-status" role="status"></p>
       <button type="button" class="choice" id="remove-skin" hidden>Use Delta's skin</button>

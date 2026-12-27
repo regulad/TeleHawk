@@ -16,7 +16,9 @@ namespace TeleHawk.Server;
 /// which keeps the payload 16-bit aligned, then either one encoded frame (an H.264 access unit in
 /// Annex B form, or an AV1 temporal unit) or interleaved signed 16-bit little-endian stereo samples.
 /// Client to server: binary messages of <see cref="InputLength"/> bytes holding the whole input
-/// state: a little-endian 16-bit button mask, whether the stylus is down, and its x and y.
+/// state: a little-endian 16-bit button mask, whether the stylus is down, and its x and y. A text
+/// message, <c>{"speed": "rewind"}</c>, "play" or "fast", says how the game should run until the next
+/// one; a new client starts at play.
 /// </remarks>
 public static class Protocol
 {
@@ -78,22 +80,19 @@ public static class Protocol
     /// The codec to send, from a client's answer: the first it names that was offered, or null if the
     /// message isn't an answer or names none.
     /// </summary>
-    public static VideoCodec? ChooseCodec(string answer, IReadOnlyList<VideoCodec> offer)
-    {
-        Answer? parsed;
-        try
-        {
-            parsed = new JavaScriptSerializer().Deserialize<Answer>(answer);
-        }
-        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
-        {
-            return null;
-        }
-
-        return parsed?.codecs?
+    public static VideoCodec? ChooseCodec(string answer, IReadOnlyList<VideoCodec> offer) =>
+        Parse(answer)?.codecs?
             .Select(id => offer.FirstOrDefault(codec => codec.Id == id))
             .FirstOrDefault(codec => codec is not null);
-    }
+
+    /// <summary>The speed a client's text message asks for, or null if it asks for none.</summary>
+    public static PlaybackSpeed? ParseSpeed(string message) => Parse(message)?.speed switch
+    {
+        "rewind" => PlaybackSpeed.Rewind,
+        "play" => PlaybackSpeed.Play,
+        "fast" => PlaybackSpeed.FastForward,
+        _ => null,
+    };
 
     public static bool TryParseInput(byte[] message, int count, out InputState state)
     {
@@ -110,9 +109,23 @@ public static class Protocol
 
     private static string Json(object message) => new JavaScriptSerializer().Serialize(message);
 
+    private static ClientMessage? Parse(string message)
+    {
+        try
+        {
+            return new JavaScriptSerializer().Deserialize<ClientMessage>(message);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     // Filled by the deserializer, which matches the JSON's names.
-    private sealed class Answer
+    private sealed class ClientMessage
     {
         public string[]? codecs { get; set; }
+
+        public string? speed { get; set; }
     }
 }

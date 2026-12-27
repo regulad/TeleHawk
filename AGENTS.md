@@ -45,6 +45,11 @@ operator decided. It won't be submitted to BizHawk.
   are asynchronous and driven by their events. One encoded picture holds both
   screens, so they can't drift apart, and each client has its own encoder,
   which starts with a keyframe.
+- **Rewind and fast-forward are BizHawk's own,** held from the tool's
+  `GeneralUpdate` as keys on the PC would hold them, before BizHawk decides
+  how to step: `PressRewind`, and an override of its `Fast Forward` hotkey,
+  so that no setting changes. A client's choice lasts while it is connected.
+  Sound is sent no faster than real time, and not at all while rewinding.
 - **Sound is uncompressed** 16-bit stereo. Reading it takes nothing from
   BizHawk's speakers: `WaterboxCore.GetSamplesSync` doesn't consume samples.
 - **The wire format** is documented in `Protocol.cs`. The client takes every
@@ -99,9 +104,10 @@ operator decided. It won't be submitted to BizHawk.
 - A `localhost` prefix makes `HttpListener` refuse the `Host` header that
   `tailscale serve` passes on. The IP-literal prefixes accept it.
 - Safari ignores `drawImage`'s source rectangle for a `VideoFrame` (WebKit bug
-  260459), which showed the top screen on both canvases. `video.ts` draws the
-  whole picture shifted instead. A browser test imitates the bug, since no
-  test browser on Windows has both WebKit and WebCodecs.
+  260459), which showed the top screen on both canvases. `video.ts` draws each
+  whole frame onto a canvas and cuts the screens from that. A browser test
+  imitates the bug, since no test browser on Windows has both WebKit and
+  WebCodecs.
 - `Joypad.SetAnalog` makes a sticky hold, which BizHawk XORs with the PC's own
   axis: where both are off center, the core gets the center. With the mouse
   bound to the touch screen, every touch landed there. `TeleHawkForm` sets the

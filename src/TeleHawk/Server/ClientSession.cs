@@ -16,10 +16,17 @@ internal sealed class ClientSession(
     WebSocket socket,
     IReadOnlyList<VideoCodec> offer,
     ServerStats stats,
-    Action<ClientSession, InputState> onInput)
+    Action<ClientSession, InputState> onInput,
+    Action<ClientSession, PlaybackSpeed> onSpeed)
 {
     // A quarter of a second of audio. Past that the client is behind, and old sound is dropped.
     private const int MaxQueuedAudioBytes = Protocol.SampleRate * Protocol.Channels * sizeof(short) / 4;
+
+    // Fast-forward makes sound faster than it plays. The client gets no more than real time's worth, so
+    // that it neither falls behind nor takes several times the bandwidth. The margin is what the
+    // emulator's clock may run ahead of this one; the burst, how much may arrive at once.
+    private const double AudioSamplesPerSecond = Protocol.SampleRate * 1.01;
+    private const double AudioBurstSamples = Protocol.SampleRate / 4;
 
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(2);
 
@@ -29,6 +36,9 @@ internal sealed class ClientSession(
     private readonly object _gate = new();
     private readonly Queue<byte[]> _audio = new();
     private int _audioBytes;
+    private readonly Stopwatch _audioClock = Stopwatch.StartNew();
+    private double _audioAllowance = AudioBurstSamples;
+    private double _audioSeconds;
     private int[] _pending = [];
     private int[] _working = [];
     private int _width;
@@ -78,6 +88,15 @@ internal sealed class ClientSession(
 
         lock (_gate)
         {
+            var now = _audioClock.Elapsed.TotalSeconds;
+            _audioAllowance = Math.Min(AudioBurstSamples, _audioAllowance + ((now - _audioSeconds) * AudioSamplesPerSecond));
+            _audioSeconds = now;
+            if (_audioAllowance <= 0)
+            {
+                return;
+            }
+
+            _audioAllowance -= count;
             _audio.Enqueue(message);
             _audioBytes += message.Length;
             while (_audioBytes > MaxQueuedAudioBytes && _audio.Count > 1)
@@ -150,11 +169,18 @@ internal sealed class ClientSession(
             {
                 onInput(this, state);
             }
-            else if (result.MessageType == WebSocketMessageType.Text && _codec is null
-                && Protocol.ChooseCodec(Encoding.UTF8.GetString(buffer, 0, result.Count), offer) is { } codec)
+            else if (result.MessageType == WebSocketMessageType.Text)
             {
-                _codec = codec;
-                _wake.Release();
+                var text = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                if (_codec is null && Protocol.ChooseCodec(text, offer) is { } codec)
+                {
+                    _codec = codec;
+                    _wake.Release();
+                }
+                else if (Protocol.ParseSpeed(text) is { } speed)
+                {
+                    onSpeed(this, speed);
+                }
             }
         }
     }

@@ -25,6 +25,7 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
     private readonly InputLatch _input = new();
     private readonly object _gate = new();
     private volatile ClientSession? _client;
+    private volatile PlaybackSpeed _speed;
     private bool _started;
     private IReadOnlyList<VideoCodec> _offer = [];
 
@@ -33,6 +34,9 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
     public ServerStats Stats { get; } = new();
 
     public bool HasClient => _client is not null;
+
+    /// <summary>How the client wants the game to run. Play when there is none.</summary>
+    public PlaybackSpeed Speed => _speed;
 
     /// <exception cref="HttpListenerException">The port is taken.</exception>
     public void Start()
@@ -62,7 +66,14 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
 
     /// <param name="samples">Interleaved stereo samples.</param>
     /// <param name="count">The number of samples per channel.</param>
-    public void PublishAudio(short[] samples, int count) => _client?.OfferAudio(samples, count);
+    public void PublishAudio(short[] samples, int count)
+    {
+        // Rewinding makes a blip of sound with each step back, which is only noise.
+        if (_speed != PlaybackSpeed.Rewind)
+        {
+            _client?.OfferAudio(samples, count);
+        }
+    }
 
     public void Dispose()
     {
@@ -83,6 +94,7 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
         _listeners.Clear();
         _client = null;
         _input.Release();
+        _speed = PlaybackSpeed.Play;
         if (_started)
         {
             _started = false;
@@ -146,7 +158,7 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
             else
             {
                 var accepted = await context.AcceptWebSocketAsync(null).ConfigureAwait(false);
-                await ServeClientAsync(new ClientSession(accepted.WebSocket, _offer, Stats, OnInput)).ConfigureAwait(false);
+                await ServeClientAsync(new ClientSession(accepted.WebSocket, _offer, Stats, OnInput, OnSpeed)).ConfigureAwait(false);
             }
         }
         catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or IOException)
@@ -161,6 +173,7 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
         {
             _client?.Replace();
             _input.Release();
+            _speed = PlaybackSpeed.Play;
             _client = session;
         }
 
@@ -176,6 +189,7 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
                 {
                     _client = null;
                     _input.Release();
+                    _speed = PlaybackSpeed.Play;
                 }
             }
         }
@@ -188,6 +202,17 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
             if (_client == from)
             {
                 _input.Update(state);
+            }
+        }
+    }
+
+    private void OnSpeed(ClientSession from, PlaybackSpeed speed)
+    {
+        lock (_gate)
+        {
+            if (_client == from)
+            {
+                _speed = speed;
             }
         }
     }
