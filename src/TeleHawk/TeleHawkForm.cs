@@ -26,7 +26,6 @@ public sealed class TeleHawkForm : ToolFormBase, IExternalToolForm
     private StreamServer? _server;
     private string? _failure;
     private DsScreenSettings _screens;
-    private bool _wasTouching;
     private int _frame;
 
     public TeleHawkForm()
@@ -57,7 +56,6 @@ public sealed class TeleHawkForm : ToolFormBase, IExternalToolForm
     public override void Restart()
     {
         _frame = 0;
-        _wasTouching = false;
     }
 
     protected override void UpdateBefore() => ApplyInput();
@@ -143,20 +141,15 @@ public sealed class TeleHawkForm : ToolFormBase, IExternalToolForm
             }
         }
 
-        // Button overrides last one frame. Axis holds stick until cleared, so clear them on lift,
-        // or the mouse on this PC could no longer move the stylus.
+        // The stylus goes through the override adapter, which replaces what this PC's input says.
+        // Joypad.SetAnalog makes a sticky hold instead, which BizHawk XORs with the PC's axes: with the
+        // touch screen bound to the mouse, as it is by default, the core would get the screen's center.
+        // Overrides last one frame, and setting a button applies the axes with it.
         if (input.Touching)
         {
-            Apis.Joypad.SetAnalog("Touch X", input.TouchX);
-            Apis.Joypad.SetAnalog("Touch Y", input.TouchY);
+            InputManager.ButtonOverrideAdapter.SetAxis("Touch X", input.TouchX);
+            InputManager.ButtonOverrideAdapter.SetAxis("Touch Y", input.TouchY);
             Apis.Joypad.Set("Touch", true);
-            _wasTouching = true;
-        }
-        else if (_wasTouching)
-        {
-            Apis.Joypad.SetAnalog("Touch X", null);
-            Apis.Joypad.SetAnalog("Touch Y", null);
-            _wasTouching = false;
         }
     }
 
