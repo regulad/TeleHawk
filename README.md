@@ -28,6 +28,9 @@ if there is demand.
 4. On the phone, open the address that `tailscale serve status` prints, and
    add it to the Home Screen to play without the browser's bars.
 
+The video is AV1 where the PC's graphics card encodes it and the phone decodes
+it, and H.264 otherwise; the two agree on it when the page connects.
+
 The server runs while the TeleHawk window is open. Sound has to stay enabled
 in BizHawk; turn its volume down if the PC should stay quiet. Every screen
 layout works except a rotated one.

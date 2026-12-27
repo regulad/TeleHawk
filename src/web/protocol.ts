@@ -11,6 +11,15 @@ export interface Hello {
   buttons: string[];
   touchWidth: number;
   touchHeight: number;
+  /** What the server can encode, best first. */
+  offer: Offer[];
+}
+
+export interface Offer {
+  id: string;
+  codec: string;
+  width: number;
+  height: number;
 }
 
 export type Rect = [x: number, y: number, width: number, height: number];
@@ -18,6 +27,7 @@ export type Rect = [x: number, y: number, width: number, height: number];
 /** The video that follows: how to decode it, and where each screen is in the picture. */
 export interface Video {
   type: 'video';
+  id: string;
   codec: string;
   width: number;
   height: number;

@@ -90,14 +90,19 @@ public sealed class ComposedPictureTests
 }
 
 [TestClass]
-public sealed class AnnexBTests
+public sealed class CodecChoiceTests
 {
-    [TestMethod]
-    public void NamesTheCodecFromTheSequenceParameterSet() =>
-        Assert.AreEqual("avc1.64001F", AnnexB.CodecString([0, 0, 0, 1, 0x67, 0x64, 0x00, 0x1F, 0xAC]));
+    private static readonly VideoCodec[] Offer = [VideoCodec.Av1, VideoCodec.H264];
 
     [TestMethod]
-    public void HasNoCodecWithoutOne() => Assert.IsNull(AnnexB.CodecString([0, 0, 1, 0x41, 1, 2, 3]));
+    [DataRow("{\"codecs\":[\"av1\",\"h264\"]}", "av1", DisplayName = "the client's first")]
+    [DataRow("{\"codecs\":[\"h264\",\"av1\"]}", "h264", DisplayName = "the client's preference wins")]
+    [DataRow("{\"codecs\":[\"vp9\",\"h264\"]}", "h264", DisplayName = "one that wasn't offered is skipped")]
+    [DataRow("{\"codecs\":[]}", null)]
+    [DataRow("{}", null)]
+    [DataRow("not json", null)]
+    public void TakesTheFirstCodecTheAnswerNamesThatWasOffered(string answer, string? id) =>
+        Assert.AreEqual(id, Protocol.ChooseCodec(answer, Offer)?.Id);
 }
 
 [TestClass]

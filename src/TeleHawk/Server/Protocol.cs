@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Web.Script.Serialization;
 
 namespace TeleHawk.Server;
@@ -7,10 +8,13 @@ namespace TeleHawk.Server;
 /// so that none of it is written down a second time on its side.
 /// </summary>
 /// <remarks>
+/// Codecs are agreed first, as an offer and an answer: the hello message offers what this PC can
+/// encode, best first, and the client answers with a text message, <c>{"codecs": [ids]}</c>, of what
+/// it can decode, its own preference first. The server sends the first of those it offered.
 /// Server to client: text messages are JSON (hello once, then video before the first frame and
 /// whenever the picture's arrangement changes). A binary message is a kind byte and a flags byte,
-/// which keeps the payload 16-bit aligned, then either one H.264 access unit (Annex B) or
-/// interleaved signed 16-bit little-endian stereo samples.
+/// which keeps the payload 16-bit aligned, then either one encoded frame (an H.264 access unit in
+/// Annex B form, or an AV1 temporal unit) or interleaved signed 16-bit little-endian stereo samples.
 /// Client to server: binary messages of <see cref="InputLength"/> bytes holding the whole input
 /// state: a little-endian 16-bit button mask, whether the stylus is down, and its x and y.
 /// </remarks>
@@ -36,7 +40,7 @@ public static class Protocol
     public static readonly IReadOnlyList<string> Buttons =
         ["Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L", "R", "Start", "Select"];
 
-    public static string Hello() => Json(new
+    public static string Hello(IReadOnlyList<VideoCodec> offer) => Json(new
     {
         type = "hello",
         kinds = new { video = VideoKind, audio = AudioKind },
@@ -47,20 +51,49 @@ public static class Protocol
         buttons = Buttons,
         touchWidth = DsScreens.ScreenWidth,
         touchHeight = DsScreens.ScreenHeight,
+        offer = offer.Select(codec => new
+        {
+            id = codec.Id,
+            codec = codec.WebCodecs,
+            width = VideoCodec.ProbeWidth,
+            height = VideoCodec.ProbeHeight,
+        }),
     });
 
-    /// <param name="codec">The RFC 6381 codec string of the stream that follows.</param>
+    /// <param name="codec">The codec of the stream that follows.</param>
     /// <param name="picture">The arrangement of the encoded picture.</param>
-    public static string Video(string codec, ComposedPicture picture) => Json(new
+    public static string Video(VideoCodec codec, ComposedPicture picture) => Json(new
     {
         type = "video",
-        codec,
+        id = codec.Id,
+        codec = codec.WebCodecs,
         width = picture.Width,
         height = picture.Height,
-        colorSpace = H264Encoder.ColorSpace,
+        colorSpace = VideoEncoder.ColorSpace,
         top = picture.Top?.ToArray(),
         bottom = picture.Bottom?.ToArray(),
     });
+
+    /// <summary>
+    /// The codec to send, from a client's answer: the first it names that was offered, or null if the
+    /// message isn't an answer or names none.
+    /// </summary>
+    public static VideoCodec? ChooseCodec(string answer, IReadOnlyList<VideoCodec> offer)
+    {
+        Answer? parsed;
+        try
+        {
+            parsed = new JavaScriptSerializer().Deserialize<Answer>(answer);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            return null;
+        }
+
+        return parsed?.codecs?
+            .Select(id => offer.FirstOrDefault(codec => codec.Id == id))
+            .FirstOrDefault(codec => codec is not null);
+    }
 
     public static bool TryParseInput(byte[] message, int count, out InputState state)
     {
@@ -76,4 +109,10 @@ public static class Protocol
     }
 
     private static string Json(object message) => new JavaScriptSerializer().Serialize(message);
+
+    // Filled by the deserializer, which matches the JSON's names.
+    private sealed class Answer
+    {
+        public string[]? codecs { get; set; }
+    }
 }

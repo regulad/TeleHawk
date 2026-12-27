@@ -29,11 +29,18 @@ operator decided. It won't be submitted to BizHawk.
   decided. `DsScreens.cs` repeats BizHawk's arithmetic for where the DS core
   puts each screen. `ComposedPicture.cs` cuts both out and stacks them at
   least twice their size, so that the client sees one arrangement.
-- **H.264 only,** as the operator decided; better encoders may come later as
-  an enhancement. It is Windows' Media Foundation encoder, through the Vortice
-  binding BizHawk ships, in limited-range BT.709. One encoded picture holds
-  both screens, so they can't drift apart, and each client has its own
-  encoder, which starts with a keyframe.
+- **Codecs are negotiated,** as an offer and an answer over the WebSocket.
+  The server offers what the PC can encode, the best first: AV1 where the GPU
+  has an encoder, then H.264. The page answers with what it can decode
+  (`VideoDecoder.isConfigSupported`), hardware first
+  (`mediaCapabilities.decodingInfo`), and drops a codec that keeps failing.
+  H.264 is the floor: its encoder is Windows' own software one, on every PC.
+  WebRTC's negotiation isn't used, since the server isn't a WebRTC endpoint.
+- **Encoders are Media Foundation transforms,** through the Vortice binding
+  BizHawk ships, in limited-range BT.709 (`VideoEncoder.cs`). Hardware ones
+  are asynchronous and driven by their events. One encoded picture holds both
+  screens, so they can't drift apart, and each client has its own encoder,
+  which starts with a keyframe.
 - **Sound is uncompressed** 16-bit stereo. Reading it takes nothing from
   BizHawk's speakers: `WaterboxCore.GetSamplesSync` doesn't consume samples.
 - **The wire format** is documented in `Protocol.cs`. The client takes every

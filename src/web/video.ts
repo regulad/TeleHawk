@@ -4,21 +4,20 @@ import type { Rect, Video } from './protocol';
 const MICROSECONDS_PER_FRAME = 16_667;
 
 /**
- * Decodes the server's H.264 with WebCodecs and draws each screen onto its own canvas. Both are
+ * Decodes the server's video with WebCodecs and draws each screen onto its own canvas. Both are
  * drawn from the same decoded frame at the same moment, so they can't drift apart.
  */
 export class Picture {
   readonly #top: HTMLCanvasElement;
   readonly #bottom: HTMLCanvasElement;
-  readonly #onFailure: (message: string, permanent: boolean) => void;
+  readonly #onFailure: (codec: Video, error: DOMException) => void;
   #decoder: VideoDecoder | null = null;
   #chunks = 0;
 
-  /** A permanent failure is one that another connection would meet too. */
   constructor(
     top: HTMLCanvasElement,
     bottom: HTMLCanvasElement,
-    onFailure: (message: string, permanent: boolean) => void,
+    onFailure: (codec: Video, error: DOMException) => void,
   ) {
     this.#top = top;
     this.#bottom = bottom;
@@ -31,19 +30,13 @@ export class Picture {
     this.#top.hidden = !video.top;
     this.#bottom.hidden = !video.bottom;
 
-    // WebCodecs exists only in secure contexts.
-    if (!('VideoDecoder' in window)) {
-      this.#onFailure("This browser can't decode the picture here. It needs HTTPS and WebCodecs.", true);
-      return;
-    }
-
     const decoder = new VideoDecoder({
       output: (frame) => {
         draw(this.#top, frame, video, video.top);
         draw(this.#bottom, frame, video, video.bottom);
         frame.close();
       },
-      error: (error) => this.#onFailure(`Can't decode ${video.codec}: ${error.message}`, error.name === 'NotSupportedError'),
+      error: (error) => this.#onFailure(video, error),
     });
     decoder.configure({
       codec: video.codec,
@@ -55,7 +48,7 @@ export class Picture {
     this.#decoder = decoder;
   }
 
-  /** One H.264 access unit, in Annex B form. */
+  /** One encoded frame: an H.264 access unit in Annex B form, or an AV1 temporal unit. */
   decode(data: ArrayBuffer, keyFrame: boolean): void {
     if (this.#decoder?.state === 'configured') {
       this.#decoder.decode(

@@ -10,5 +10,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["main.ts", "controls.ts", "audio.ts", "video.ts", "protocol.ts", "shared.ts"]
+  "include": ["main.ts", "controls.ts", "audio.ts", "video.ts", "negotiate.ts", "protocol.ts", "shared.ts"]
 }

@@ -12,7 +12,11 @@ namespace TeleHawk.Server;
 /// emulation. Video is latest-wins: a frame the client couldn't take in time is replaced by the next
 /// one, before it is encoded, since each encoded frame builds on the one before.
 /// </summary>
-internal sealed class ClientSession(WebSocket socket, ServerStats stats, Action<ClientSession, InputState> onInput)
+internal sealed class ClientSession(
+    WebSocket socket,
+    IReadOnlyList<VideoCodec> offer,
+    ServerStats stats,
+    Action<ClientSession, InputState> onInput)
 {
     // A quarter of a second of audio. Past that the client is behind, and old sound is dropped.
     private const int MaxQueuedAudioBytes = Protocol.SampleRate * Protocol.Channels * sizeof(short) / 4;
@@ -32,6 +36,8 @@ internal sealed class ClientSession(WebSocket socket, ServerStats stats, Action<
     private DsScreenSettings _screens;
     private bool _hasFrame;
     private volatile bool _replaced;
+    // From the client's answer. No picture is encoded before it arrives.
+    private volatile VideoCodec? _codec;
 
     /// <summary>Completes when the session is over and its socket is disposed.</summary>
     public Task Completion => _completion.Task;
@@ -102,7 +108,7 @@ internal sealed class ClientSession(WebSocket socket, ServerStats stats, Action<
     {
         try
         {
-            await SendTextAsync(Protocol.Hello()).ConfigureAwait(false);
+            await SendTextAsync(Protocol.Hello(offer)).ConfigureAwait(false);
             var sending = Task.Run(SendLoopAsync);
             try
             {
@@ -130,7 +136,8 @@ internal sealed class ClientSession(WebSocket socket, ServerStats stats, Action<
 
     private async Task ReceiveLoopAsync()
     {
-        var buffer = new byte[64];
+        // Longer than any message a client sends.
+        var buffer = new byte[1024];
         while (socket.State is WebSocketState.Open or WebSocketState.CloseSent)
         {
             var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), _cancel.Token).ConfigureAwait(false);
@@ -143,12 +150,18 @@ internal sealed class ClientSession(WebSocket socket, ServerStats stats, Action<
             {
                 onInput(this, state);
             }
+            else if (result.MessageType == WebSocketMessageType.Text && _codec is null
+                && Protocol.ChooseCodec(Encoding.UTF8.GetString(buffer, 0, result.Count), offer) is { } codec)
+            {
+                _codec = codec;
+                _wake.Release();
+            }
         }
     }
 
     private async Task SendLoopAsync()
     {
-        H264Encoder? encoder = null;
+        VideoEncoder? encoder = null;
         ComposedPicture? encoded = null;
         int[]? spare = null;
         var announced = false;
@@ -170,7 +183,7 @@ internal sealed class ClientSession(WebSocket socket, ServerStats stats, Action<
                     await SendBinaryAsync(chunk).ConfigureAwait(false);
                 }
 
-                if (!TakeFrame(out var width, out var height, out var settings))
+                if (_codec is not { } codec || !TakeFrame(out var width, out var height, out var settings))
                 {
                     continue;
                 }
@@ -188,29 +201,25 @@ internal sealed class ClientSession(WebSocket socket, ServerStats stats, Action<
                 if (encoder is null || !picture.SameShape(encoded!))
                 {
                     encoder?.Dispose();
-                    encoder = new H264Encoder(picture.Width, picture.Height);
+                    encoder = new VideoEncoder(codec, picture.Width, picture.Height);
                     announced = false;
-                    stats.Describe(width, height, picture, screens is null);
+                    stats.Describe(width, height, picture, codec, screens is null);
                 }
 
-                var frame = encoder.Encode(picture.Pixels);
+                var frames = encoder.Encode(picture.Pixels);
                 spare = encoded?.Pixels;
                 encoded = picture;
-                if (frame is null)
+                foreach (var frame in frames)
                 {
-                    continue;
-                }
+                    stats.CountFrame(frame.Data.Length, clock.Elapsed);
+                    if (!announced)
+                    {
+                        await SendTextAsync(Protocol.Video(codec, picture)).ConfigureAwait(false);
+                        announced = true;
+                    }
 
-                stats.CountFrame(frame.Data.Length, clock.Elapsed);
-                if (!announced)
-                {
-                    var codec = AnnexB.CodecString(frame.Data)
-                        ?? throw new InvalidOperationException("The encoder's first frame has no sequence parameter set.");
-                    await SendTextAsync(Protocol.Video(codec, picture)).ConfigureAwait(false);
-                    announced = true;
+                    await SendVideoAsync(frame).ConfigureAwait(false);
                 }
-
-                await SendVideoAsync(frame).ConfigureAwait(false);
             }
         }
         catch (Exception e)

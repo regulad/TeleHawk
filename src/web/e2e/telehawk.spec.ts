@@ -134,6 +134,52 @@ test('draws each screen on its own canvas', async ({ page, host }) => {
   expect(problems).toEqual([]);
 });
 
+/** The video messages the page receives, which name the codec in use. */
+function videoMessages(page: Page): { id: string }[] {
+  const messages: { id: string }[] = [];
+  page.on('websocket', (socket) =>
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload === 'string' && payload.startsWith('{"type":"video"')) {
+        messages.push(JSON.parse(payload) as { id: string });
+      }
+    }),
+  );
+  return messages;
+}
+
+// The server offers AV1 first where the PC's GPU encodes it, which GitHub's runners can't.
+for (const [refused, expected] of [
+  ['', 'av1'],
+  ['av01', 'h264'],
+] as const) {
+  test(`agrees on ${expected}${refused ? ' when the browser refuses AV1' : ' where it can'}`, async ({ page, host }) => {
+    await page.addInitScript((prefix) => {
+      if (prefix && 'VideoDecoder' in window) {
+        const ask = VideoDecoder.isConfigSupported.bind(VideoDecoder);
+        VideoDecoder.isConfigSupported = async (config) =>
+          config.codec.startsWith(prefix) ? { supported: false, config } : ask(config);
+      }
+    }, refused);
+    let offered: string[] = [];
+    page.on('websocket', (socket) =>
+      socket.on('framereceived', ({ payload }) => {
+        if (typeof payload === 'string' && payload.startsWith('{"type":"hello"')) {
+          offered = (JSON.parse(payload) as { offer: { id: string }[] }).offer.map(({ id }) => id);
+        }
+      }),
+    );
+    const videos = videoMessages(page);
+    const problems = await play(page, host.url);
+    test.skip(!(await page.evaluate(() => 'VideoDecoder' in window)), "Playwright's WebKit on Windows has no WebCodecs.");
+    test.skip(!offered.includes('av1'), 'This PC has no AV1 encoder.');
+
+    await expect.poll(() => videos.at(-1)?.id).toBe(expected);
+    await expect.poll(() => difference(page, 'top', [0xc0, 0x20, 0x20])).toBeLessThan(10);
+    await expect.poll(() => difference(page, 'bottom', [0x20, 0x30, 0xc0])).toBeLessThan(10);
+    expect(problems).toEqual([]);
+  });
+}
+
 test('hands the sound to the audio worklet', async ({ page, host }) => {
   const problems = await play(page, host.url);
   test.skip(!(await hasWebAudio(page)), "Playwright's WebKit on Windows has no Web Audio.");

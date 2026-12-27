@@ -25,6 +25,7 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
     private readonly object _gate = new();
     private volatile ClientSession? _client;
     private bool _started;
+    private IReadOnlyList<VideoCodec> _offer = [];
 
     public int Port { get; } = port;
 
@@ -38,6 +39,7 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
         // Media Foundation, for the encoders. Its calls are counted, so Dispose undoes only its own.
         MediaFactory.MFStartup(true).CheckError();
         _started = true;
+        _offer = VideoCodec.Available();
 
         // IPv6 first. A machine with IPv6 turned off still gets the IPv4 listener.
         try
@@ -143,7 +145,7 @@ public sealed class StreamServer(int port, Func<string, byte[]?> assets) : IDisp
             else
             {
                 var accepted = await context.AcceptWebSocketAsync(null).ConfigureAwait(false);
-                await ServeClientAsync(new ClientSession(accepted.WebSocket, Stats, OnInput)).ConfigureAwait(false);
+                await ServeClientAsync(new ClientSession(accepted.WebSocket, _offer, Stats, OnInput)).ConfigureAwait(false);
             }
         }
         catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or IOException)

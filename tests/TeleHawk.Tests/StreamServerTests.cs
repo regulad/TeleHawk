@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -74,10 +75,12 @@ public sealed class StreamServerTests
         using var socket = await ConnectAsync();
         var hello = Encoding.UTF8.GetString((await ReceiveAsync(socket)).Data);
         StringAssert.Contains(hello, "\"type\":\"hello\"");
+        StringAssert.Contains(hello, "\"id\":\"h264\",\"codec\":\"avc1.640033\"");
 
+        await AnswerAsync(socket, "h264");
         Publish(new int[256 * 384]);
         var video = Encoding.UTF8.GetString((await ReceiveAsync(socket)).Data);
-        StringAssert.Contains(video, "\"type\":\"video\",\"codec\":\"avc1.64");
+        StringAssert.Contains(video, "\"type\":\"video\",\"id\":\"h264\"");
         StringAssert.Contains(video, "\"width\":512,\"height\":768");
         StringAssert.Contains(video, "\"bottom\":[0,384,512,384]");
 
@@ -85,13 +88,46 @@ public sealed class StreamServerTests
         var first = (await ReceiveAsync(socket)).Data;
         Assert.AreEqual(Protocol.VideoKind, first[0]);
         Assert.AreEqual(Protocol.KeyFrameFlag, first[1]);
-        var units = AnnexB.Units(first.Skip(Protocol.HeaderLength).ToArray()).Select(unit => unit.Type).ToList();
-        CollectionAssert.Contains(units, AnnexB.SequenceParameterSet);
-        CollectionAssert.Contains(units, AnnexB.InstantaneousDecoderRefresh);
+        var units = NalUnitTypes(first.Skip(Protocol.HeaderLength).ToArray()).ToList();
+        CollectionAssert.Contains(units, 7, "a sequence parameter set");
+        CollectionAssert.Contains(units, 5, "an IDR picture");
 
         _server.PublishAudio([1, -1], 1);
         var audio = (await ReceiveAsync(socket)).Data;
         CollectionAssert.AreEqual(new byte[] { Protocol.AudioKind, 0, 1, 0, 0xFF, 0xFF }, audio);
+    }
+
+    // Needs a GPU with an AV1 encoder, which GitHub's runners lack.
+    [TestMethod]
+    public async Task EncodesAv1OnTheGpuWhereThereIsOne()
+    {
+        using var socket = await ConnectAsync();
+        var hello = Encoding.UTF8.GetString((await ReceiveAsync(socket)).Data);
+        if (!hello.Contains("\"id\":\"av1\""))
+        {
+            Assert.Inconclusive("This PC has no AV1 encoder.");
+        }
+
+        await AnswerAsync(socket, "av1", "h264");
+        var frame = new int[256 * 384];
+        Publish(frame);
+        StringAssert.Contains(Encoding.UTF8.GetString((await ReceiveAsync(socket)).Data), "\"id\":\"av1\"");
+        var first = (await ReceiveAsync(socket)).Data;
+        Assert.AreEqual(Protocol.KeyFrameFlag, first[1]);
+        // The AV1 specification's section 6.2.2: type 1 is the sequence header.
+        CollectionAssert.Contains(ObuTypes(first.Skip(Protocol.HeaderLength).ToArray()).ToList(), 1);
+
+        // As with H.264: each change comes out at once, or the last one would stay unseen.
+        for (var i = 1; i <= 5; i++)
+        {
+            frame[i * 1000] = 0xFF0000;
+            Publish(frame);
+            var next = (await ReceiveAsync(socket)).Data;
+            Assert.AreEqual(Protocol.VideoKind, next[0]);
+        }
+
+        Assert.AreEqual(6, _server.Stats.Frames);
+        Assert.IsNull(_server.Stats.Failure);
     }
 
     [TestMethod]
@@ -99,6 +135,7 @@ public sealed class StreamServerTests
     {
         using var socket = await ConnectAsync();
         await ReceiveAsync(socket);
+        await AnswerAsync(socket, "h264");
         var frame = new int[256 * 384];
         Publish(frame);
         await ReceiveAsync(socket);
@@ -156,11 +193,58 @@ public sealed class StreamServerTests
     {
         using var socket = await ConnectAsync();
         await ReceiveAsync(socket);
+        await AnswerAsync(socket, "av1", "h264");
         Publish(new int[256 * 384]);
+        await ReceiveAsync(socket);
 
         var disposing = Task.Run(_server.Dispose);
 
         Assert.AreSame(disposing, await Task.WhenAny(disposing, Task.Delay(TimeSpan.FromSeconds(5))));
+    }
+
+    private Task AnswerAsync(ClientWebSocket socket, params string[] codecs) => socket.SendAsync(
+        new ArraySegment<byte>(Encoding.UTF8.GetBytes($"{{\"codecs\":[{string.Join(",", codecs.Select(c => $"\"{c}\""))}]}}")),
+        WebSocketMessageType.Text, true, _timeout.Token);
+
+    // The types of an Annex B stream's NAL units (H.264's Table 7-1), each after a 00 00 01 start code.
+    private static IEnumerable<int> NalUnitTypes(byte[] data)
+    {
+        for (var i = 0; i + 3 < data.Length; i++)
+        {
+            if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1)
+            {
+                yield return data[i + 3] & 0x1F;
+                i += 2;
+            }
+        }
+    }
+
+    // The types of an AV1 stream's open bitstream units (the AV1 specification's section 5.3).
+    private static IEnumerable<int> ObuTypes(byte[] data)
+    {
+        var at = 0;
+        while (at < data.Length)
+        {
+            int header = data[at++];
+            yield return (header >> 3) & 0xF;
+            at += (header & 4) != 0 ? 1 : 0;
+            if ((header & 2) == 0)
+            {
+                yield break;
+            }
+
+            var size = 0;
+            var shift = 0;
+            byte next;
+            do
+            {
+                next = data[at++];
+                size |= (next & 0x7F) << shift;
+                shift += 7;
+            }
+            while ((next & 0x80) != 0);
+            at += size;
+        }
     }
 
     private void Publish(int[] frame) =>

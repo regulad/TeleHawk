@@ -36,10 +36,10 @@ public sealed class ServerStats
 
     internal void CountUnchanged() => Interlocked.Increment(ref _unchanged);
 
-    internal void Describe(int frameWidth, int frameHeight, ComposedPicture picture, bool unrecognized)
+    internal void Describe(int frameWidth, int frameHeight, ComposedPicture picture, VideoCodec codec, bool unrecognized)
     {
         _failure = null;
-        _picture = $"{frameWidth}x{frameHeight} from BizHawk, {picture.Width}x{picture.Height} sent"
+        _picture = $"{frameWidth}x{frameHeight} from BizHawk, {picture.Width}x{picture.Height} sent as {codec.Name}"
             + (unrecognized ? " (rotated screens aren't supported: the whole picture, without touch)" : "");
     }
 

@@ -1,9 +1,12 @@
 import { AudioPlayer } from './audio';
 import { Controls } from './controls';
+import { decodable } from './negotiate';
 import { encodeInput, type Hello, type Video } from './protocol';
 import { Picture } from './video';
 
 const RECONNECT_MILLISECONDS = 1000;
+// A codec that fails this often isn't asked for again, until the page is reloaded.
+const FAILURES_ALLOWED = 2;
 
 function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -22,16 +25,29 @@ const notice = element<HTMLParagraphElement>('notice');
 
 const audio = new AudioPlayer();
 const controls = new Controls(document.querySelector('main')!, screens.bottom, sendInput);
-const picture = new Picture(screens.top, screens.bottom, (message, permanent) => {
-  if (permanent) {
-    notice.textContent = message;
-    notice.hidden = false;
-  } else {
-    // A new connection gets a new encoder, which starts with a keyframe.
-    console.error(message);
-    socket?.close();
+const failures = new Map<string, number>();
+const failed = new Set<string>();
+const picture = new Picture(screens.top, screens.bottom, (video, error) => {
+  console.error(`Can't decode ${video.codec}: ${error.message}`);
+  const count = (failures.get(video.id) ?? 0) + 1;
+  failures.set(video.id, count);
+  if (error.name === 'NotSupportedError' || count >= FAILURES_ALLOWED) {
+    failed.add(video.id);
   }
+
+  // A new connection gets a new encoder, which starts with a keyframe, in a codec that works.
+  socket?.close();
 });
+
+/** Answers the server's offer of codecs. */
+async function negotiate(server: WebSocket, offered: Hello): Promise<void> {
+  const codecs = await decodable(offered.offer, failed);
+  notice.hidden = codecs.length > 0;
+  notice.textContent = codecs.length ? '' : "This browser can't decode the picture here. It needs HTTPS and WebCodecs.";
+  if (codecs.length && server.readyState === WebSocket.OPEN) {
+    server.send(JSON.stringify({ codecs }));
+  }
+}
 
 let socket: WebSocket | null = null;
 let hello: Hello | null = null;
@@ -66,6 +82,7 @@ function onText(text: string): void {
     hello = message;
     lastInput = '';
     controls.touchSize = { width: message.touchWidth, height: message.touchHeight };
+    void negotiate(socket!, message);
     if (started) {
       overlay.hidden = true;
       sendInput();

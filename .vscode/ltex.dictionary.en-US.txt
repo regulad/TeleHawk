@@ -5,6 +5,9 @@ browserslist
 chdir
 EmuHawk
 gamepads
+Gpu
+Nal
+Obu
 PCM
 RetroAchievements
 tailnet
